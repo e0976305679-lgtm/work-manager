@@ -188,6 +188,7 @@ var API = {
       stage: req.noStage ? null : stageInfo_(),
       tz: ss.getSpreadsheetTimeZone(),
       notes: notesFor_(who),
+      ai: aiState_(),
       backupUrl: 'https://docs.google.com/spreadsheets/d/' + ss.getId() + '/export?format=xlsx',
       sheetUrl: ss.getUrl()
     };
@@ -290,6 +291,34 @@ var API = {
     } finally { lock.releaseLock(); }
     return { ok: true, notes: notesFor_(who) };
   },
+  /* ---- 第 3 批：配色記憶 ---- */
+  theme: function (req, who) {
+    var k = String(req.theme || '');
+    if (['fox', 'tiger', 'rabbit'].indexOf(k) < 0) return { ok: false, err: 'bad_theme' };
+    var acc = account_(who.email); if (!acc) return { ok: false, err: 'denied' };
+    SpreadsheetApp.getActive().getSheetByName(CFG.ACC).getRange(acc.row, 4).setValue(k);
+    return { ok: true, theme: k };
+  },
+  /* ---- 第 3 批：AI 由後端代打（key 只存在 Apps Script 的指令碼屬性，不回傳給瀏覽器） ---- */
+  aiState: function (req, who) { needEdit_(who); return { ok: true, ai: aiState_() }; },
+  aiSet: function (req, who) {
+    needEdit_(who);
+    var c = req.cfg || {}, out = {};
+    if (AI_PV.indexOf(c.provider) >= 0) out.provider = c.provider;
+    out.models = {}; AI_PV.forEach(function (pv) { var m = c.models && c.models[pv]; if (m) out.models[pv] = String(m).trim().slice(0, 120); });
+    if (c.base && /^https:\/\/[^\s]{4,200}$/.test(String(c.base))) out.base = String(c.base).trim();
+    PropertiesService.getScriptProperties().setProperty('ai_cfg', JSON.stringify(out));
+    return { ok: true, ai: aiState_() };
+  },
+  aiKey: function (req, who) {
+    needEdit_(who);
+    var pv = String(req.pv || ''); if (AI_PV.indexOf(pv) < 0) return { ok: false, err: 'ai_bad' };
+    var k = String(req.key || '').trim(), p = PropertiesService.getScriptProperties();
+    if (k) { if (k.length > 400) return { ok: false, err: 'ai_bad' }; p.setProperty('ai_key_' + pv, k); } else p.deleteProperty('ai_key_' + pv);
+    return { ok: true, ai: aiState_() };
+  },
+  ai: function (req, who) { needEdit_(who); return aiCall_(req); },
+  aiTest: function (req, who) { needEdit_(who); return { ok: true, lines: aiTest_(req) }; },
   notes: function (req, who) { return { ok: true, notes: (who.role === '編輯' && req.preview) ? [] : notesFor_(who) }; }
 };
 
@@ -577,4 +606,80 @@ function previewNoteMail() {
     return { name: String(r[3]), p: String(r[4]), step: String(r[5]), sub: String(r[6]), text: text,
       at: r[1] instanceof Date ? Utilities.formatDate(r[1], tz, 'MM/dd HH:mm') : String(r[1]) };
   }), true);
+}
+
+/* ======================= 第 3 批：AI 代打 ======================= */
+var AI_PV = ['gemini', 'claude', 'openai'];
+function aiState_() {
+  var p = PropertiesService.getScriptProperties(), keys = {}, cfg = {};
+  AI_PV.forEach(function (pv) { var k = p.getProperty('ai_key_' + pv); if (k) keys[pv] = '…' + k.slice(-4); });
+  try { cfg = JSON.parse(p.getProperty('ai_cfg') || '{}'); } catch (e) {}
+  return { cfg: cfg, keys: keys };
+}
+function aiCall_(req) {
+  var pv = String(req.pv || ''); if (AI_PV.indexOf(pv) < 0) return { ok: false, err: 'ai_bad' };
+  var key = PropertiesService.getScriptProperties().getProperty('ai_key_' + pv);
+  if (!key) return { ok: false, err: 'ai_nokey' };
+  var model = String(req.model || '').trim(), sys = String(req.sys || ''), user = String(req.user || ''), json = req.json !== false;
+  if (!model) return { ok: false, err: 'ai_bad' };
+  var url, opt = { method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: {} };
+  if (pv === 'gemini') {
+    var gc = { temperature: 0.2 }; if (json) gc.responseMimeType = 'application/json';
+    if (req.think && typeof req.think === 'object') gc.thinkingConfig = req.think;
+    url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+    opt.headers['x-goog-api-key'] = key;
+    opt.payload = JSON.stringify({ systemInstruction: { parts: [{ text: sys }] }, contents: [{ role: 'user', parts: [{ text: user }] }], generationConfig: gc });
+  } else if (pv === 'claude') {
+    url = 'https://api.anthropic.com/v1/messages';
+    opt.headers['x-api-key'] = key; opt.headers['anthropic-version'] = '2023-06-01';
+    opt.payload = JSON.stringify({ model: model, max_tokens: json ? 8000 : 400, temperature: 0.2, system: sys, messages: [{ role: 'user', content: user }] });
+  } else {
+    var base = String(req.base || 'https://openrouter.ai/api/v1').trim().replace(/\/+$/, '');
+    if (!/^https:\/\/[^\s]+$/.test(base)) return { ok: false, err: 'ai_bad' };
+    url = base + '/chat/completions'; opt.headers['Authorization'] = 'Bearer ' + key;
+    opt.payload = JSON.stringify({ model: model, temperature: 0.2, messages: [{ role: 'system', content: sys }, { role: 'user', content: user }] });
+  }
+  var res;
+  try { res = UrlFetchApp.fetch(url, opt); } catch (e) { return { ok: false, err: 'ai_net', msg: String(e && e.message || e) }; }
+  var code = res.getResponseCode(), t = res.getContentText(), j = null;
+  try { j = JSON.parse(t); } catch (e) {}
+  if (code < 200 || code >= 300) {
+    var m = (j && (j.error && (j.error.message || j.error) || j.message)) || t.slice(0, 300);
+    return { ok: false, err: 'ai_http', status: code, msg: typeof m === 'string' ? m : JSON.stringify(m) };
+  }
+  if (!j) return { ok: false, err: 'ai_empty', msg: '回傳格式看不懂：' + t.slice(0, 200) };
+  var text = '';
+  if (pv === 'gemini') {
+    var c = j.candidates && j.candidates[0];
+    text = c && c.content && c.content.parts ? c.content.parts.filter(function (p) { return !p.thought; }).map(function (p) { return p.text || ''; }).join('') : '';
+    if (!text) { var why = (c && c.finishReason) || (j.promptFeedback && j.promptFeedback.blockReason) || ''; return { ok: false, err: 'ai_empty', msg: 'Gemini 沒有回傳內容' + (why ? '（' + why + '）' : '') }; }
+  } else if (pv === 'claude') {
+    text = (j.content || []).map(function (c2) { return c2.text || ''; }).join('');
+  } else {
+    var mm = j.choices && j.choices[0] && j.choices[0].message; text = (mm && mm.content) || '';
+  }
+  if (!text) return { ok: false, err: 'ai_empty', msg: 'AI 沒有回傳內容' };
+  return { ok: true, text: text };
+}
+function aiTest_(req) {
+  var pv = String(req.pv || ''), model = String(req.model || ''), out = [];
+  var key = PropertiesService.getScriptProperties().getProperty('ai_key_' + pv);
+  if (!key) return ['✕ 雲端還沒有這個服務的 API key。請貼上 key，按「存到雲端」。'];
+  if (pv === 'gemini') {
+    try {
+      var r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': key }, muteHttpExceptions: true });
+      var j = null; try { j = JSON.parse(r.getContentText()); } catch (e) {}
+      if (r.getResponseCode() !== 200) out.push('✕ key 檢查失敗（HTTP ' + r.getResponseCode() + '）：' + ((j && j.error && j.error.message) || r.getContentText().slice(0, 200)));
+      else {
+        var names = ((j && j.models) || []).filter(function (m) { return (m.supportedGenerationMethods || []).indexOf('generateContent') >= 0; }).map(function (m) { return String(m.name).replace(/^models\//, ''); });
+        var flash = names.filter(function (n) { return /flash/.test(n) && !/image|tts|audio|live|embed/.test(n); });
+        out.push('✓ key 正常，雲端可以連到 Google。');
+        if (flash.length) out.push('可用的 Flash 型號：' + flash.slice(0, 8).join('、'));
+      }
+    } catch (e) { out.push('✕ 雲端連不到 Google：' + (e && e.message || e)); }
+  }
+  var t0 = Date.now(), r2 = aiCall_({ pv: pv, model: model, base: req.base, think: req.think, sys: '你是連線測試。只回覆 OK 兩個字。', user: '測試', json: false });
+  if (r2.ok) out.push('✓ 模型「' + model + '」回覆正常（' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒）：' + String(r2.text).trim().slice(0, 20));
+  else out.push('✕ 模型「' + model + '」：' + (r2.status ? 'HTTP ' + r2.status + '・' : '') + (r2.msg || r2.err));
+  return out;
 }
