@@ -1995,7 +1995,7 @@ function openEdit(t,pre){
    +'</div></section>'
    +'</div>'
    +'<div id="dgErr"></div>'
-   +'<div class="dgAct"><button class="primary" id="dgOK">'+(isNew?'新增':'儲存')+'</button><button id="dgCancel">取消</button><span class="sp"></span>'+(isNew?'':'<button id="dgCopy" title="先儲存這筆的修改，再複製成一筆新的子任務">📄 複製成新子任務</button><button id="dgDel">刪除這筆</button>')+'</div>'
+   +'<div class="dgAct">'+(isNew?'':'<button id="dgCopy" title="先儲存這筆的修改，再複製成一筆新的子任務">📄 複製成新子任務</button><button id="dgDel">刪除這筆</button>')+'<span class="sp"></span><button id="dgCancel">取消</button><button class="primary" id="dgOK">'+(isNew?'新增':'儲存')+'</button></div>'
    +'</div>';
   document.body.appendChild(mask);
   function fillSteps(cur){var s=stepsFor(document.getElementById('dgCat').value), el=document.getElementById('dgStp');
@@ -4276,24 +4276,37 @@ function dashHTML(all,showAll){
     +'<p class="hint">排序：有逾期節點的在前（逾期最久的排第一），其餘依目前節點的到期日由近到遠。點專案名稱攤開細項；攤開後滑鼠移到箭頭上，下方對應的待辦會亮起。</p>';
   if(!list.length)return h+'<div class="card" style="padding:14px;color:var(--muted)">沒有符合的案子。</div></div>';
   h+='<div class="pjlist">';
+  var popK=null, popH='';
   try{
     CARDMODE='dash';
     list.forEach(function(i){
       var I=info[i.key];
       if(!DASHF.mode[i.key])DASHF.mode[i.key]='row';
       CARDBADGE=I.seg===2?' <span class="badge nx">只剩推測</span>':'';
-      h+='<div class="pjitem" data-pk="'+esc2(i.key)+'">'+((isOpenItem(i.key)&&!i.ch.mixed&&window.V17CARD)?window.V17CARD(i,I):(isOpenItem(i.key)?flowCardHTML(i,true):dashRowHTML(i,I)))+'</div>';
+      var op=isOpenItem(i.key);
+      if(op&&!popK){ popK=i.key; popH='<div class="pjitem" data-pk="'+esc2(i.key)+'">'+((!i.ch.mixed&&window.V17CARD)?window.V17CARD(i,I):flowCardHTML(i,true))+'</div>'; }
+      else if(op){ DASHF.exp[i.key]=false; if(DASHF.mode[i.key]==='card')DASHF.mode[i.key]='row'; }
+      h+='<div class="pjitem'+(popK===i.key?' v19-popsrc':'')+'" data-pk="'+esc2(i.key)+'">'+dashRowHTML(i,I)+'</div>';
     });
   }finally{ CARDMODE='cal'; CARDBADGE=''; }
-  return h+'</div></div>';
+  h+='</div></div>';
+  if(popK)h='<div class="v19-pjpop" data-pjpop="1"><div class="v19-pjdlg" role="dialog" aria-modal="true" aria-label="專案細項"><button type="button" class="v19-pjx" data-pjclose="1" aria-label="關閉" title="關閉（Esc）">✕</button>'+popH
+    +'<div class="v19-tri" hidden><span>小技巧：對子任務<b>連點三下</b>，直接到甘特圖打開編輯。</span><button type="button" data-trix="1" aria-label="知道了">知道了</button></div></div></div>'+h;
+  return h;
 }
 function rerenderDash(){ if(window.renderDash)window.renderDash(); }
+window.V19PJ={close:function(){ var ch=false;
+    Object.keys(DASHF.exp).forEach(function(k){ if(isOpenItem(k)){DASHF.exp[k]=false;ch=true;} });
+    Object.keys(DASHF.mode).forEach(function(k){ if(DASHF.mode[k]==='card'){DASHF.mode[k]='row';ch=true;} });
+    if(ch)rerenderDash(); return ch; }};
 function dashWire(root){
   if(!root)return;
   try{if(window.V16hlApply)setTimeout(function(){window.V16hlApply(root);},0);}catch(e){}
   function all(sel,fn){root.querySelectorAll(sel).forEach(fn);}
   function keyOf(el){var it=el.closest('.pjitem');return it?it.dataset.pk:null;}
-  function toggle(key,focusAfter){ if(!key)return; DASHF.exp[key]=!isOpenItem(key); rerenderDash();
+  function toggle(key,focusAfter){ if(!key)return; DASHF.exp[key]=!isOpenItem(key);
+    if(DASHF.exp[key]){ Object.keys(DASHF.exp).forEach(function(k){if(k!==key)DASHF.exp[k]=false;}); Object.keys(DASHF.mode).forEach(function(k){if(k!==key&&DASHF.mode[k]==='card')DASHF.mode[k]='row';}); }
+    rerenderDash();
     if(focusAfter){var it=document.querySelector('.pjitem[data-pk="'+(window.CSS&&CSS.escape?CSS.escape(key):key)+'"]');var f=it&&it.querySelector('.pjrow,[data-dcol]');if(f)try{f.focus();}catch(e){}} }
   all('.pjrow',function(r){ r.ondblclick=function(e){e.preventDefault();toggle(keyOf(r));};
     r.onkeydown=function(e){if(e.target===r&&(e.key==='Enter'||e.key===' ')){e.preventDefault();toggle(keyOf(r),true);}}; });
@@ -5326,7 +5339,8 @@ function plainErr(e,pv){
   return raw;
 }
 /* 完整流程：同一型號失敗重試 1 次 → Gemini 再依序換型號 */
-function callAI(cfg,P,hooks){
+function callAI(cfg,P,hooks){ return (window.V19L&&window.V19L.wrapAI)?window.V19L.wrapAI(callAI0,cfg,P,hooks):callAI0(cfg,P,hooks); }
+function callAI0(cfg,P,hooks){
   hooks=hooks||{}; var signal=hooks.signal, pv=cfg.provider;
   var key=(cfg.keys[pv]||'').trim(), first=(cfg.models[pv]||PROVIDERS[pv].model).trim();
   if(!key)return Promise.reject(aiErr('nokey',0,'還沒有填 '+PROVIDERS[pv].label+' 的 API key。'));
@@ -5650,7 +5664,7 @@ function openAI(){
   function busyEnd(){ if(running){clearInterval(running.tick);running=null;} $('v9Busy').textContent=''; $('v9Stop').style.display='none'; $('v9Send').disabled=false; $('v9Test').disabled=false; setRecDisabled(false);
     back.querySelectorAll('.v11-rbusy').forEach(function(x){x.textContent='';}); }
   function setRecDisabled(on){back.querySelectorAll('[data-rerec]').forEach(function(b){b.disabled=on;});}
-  function hooksFor(st){return {signal:st.ctl.signal,timeout:AI_TIMEOUT_BIG,
+  function hooksFor(st){return {signal:st.ctl.signal,timeout:AI_TIMEOUT_BIG,lantern:st.label,
     status:function(model,tries,i){st.label=(i>0?'已改用 ':'用 ')+model+' 整理中'+(tries>1?'（第 '+tries+' 次）':'')+'…';st.waitUntil=0;},
     wait:function(ms){st.waitUntil=Date.now()+ms;}};}
   function showErr(e){
@@ -7912,7 +7926,7 @@ function headHTML(inst,I,sel){
 function tagHTML(st){return '<span class="tag s-'+esc(st)+'">'+esc(st)+'</span>';}
 function taskRow(t){
   const H=(t.s&&t.e)?(mdS(t.s)+'→'+mdS(t.e)):'未排程', g=Math.round(+t.g||0), ti=idxOf(t);
-  return '<li>'+tagHTML(t.st)+'<span class="nm" title="'+esc(t.nf||t.n)+'">'+esc(t.n)+(t.blk?'<span class="mu">（等 '+esc(t.blk)+'）</span>':'')+(!t._row?' <span class="badge nx">未儲存</span>':'')+'</span>'
+  return '<li data-v19ti="'+ti+'">'+tagHTML(t.st)+'<span class="nm" title="'+esc(t.nf||t.n)+'">'+esc(t.n)+(t.blk?'<span class="mu">（等 '+esc(t.blk)+'）</span>':'')+(!t._row?' <span class="badge nx">未儲存</span>':'')+'</span>'
     +'<span class="dt">'+H+'｜'+g+'%</span>'+((t._flow&&!t._row)?'<button type="button" data-uq="'+ti+'">取消排入</button>':'')+'</li>';
 }
 function ctaHTML(n,dis,open){
@@ -8820,13 +8834,25 @@ async function start(opts){
 async function runAI(ctx,force){
   const st=()=>$('#v17AiSt');
   if(ctx.edited['B'+ctx.L.b4]&&!force){if(st())st().textContent='B4 用的是你上次儲存的草稿';return;}
+  if(!force&&window.V19&&V19.state().inSys&&V19.state().mode==='edit'){
+    if(st())st().textContent='查看週二週報信有沒有寫好的 B4…';
+    try{
+      const r=await V19.api('wkGet',{rep:ctx.P.rep,s:ctx.P.s,e:ctx.P.e});
+      if(CTX!==ctx)return;
+      if(r&&r.ok&&r.rec&&String(r.rec.b4||'').trim()){
+        ctx.cells['B'+ctx.L.b4]=[RUN(String(r.rec.b4).trim())]; ctx.fromCloud=r.rec;
+        if(st())st().textContent='B4 帶入 '+mdS(r.rec.rep)+(r.rec.src==='電腦'?' 你上次存的版本':' 週報信的版本')+'（期間 '+mdS(r.rec.s)+'～'+mdS(r.rec.e)+'），可以直接改；要 AI 重寫請按「🔄 B4 重新產生」';
+        paintB4(ctx); return;
+      }
+    }catch(e){}
+  }
   const pl=aiPayload(ctx,ctx.res); ctx.sent=pl.P.user;
   const cfg=window.V9&&V9.aiCfg?V9.aiCfg():null, key=cfg&&(cfg.keys[cfg.provider]||'').trim();
   if(!cfg||!key||!V9.callAI){ctx.aiNote='沒有設定 AI key，B4 先用固定格式。到甘特圖「交辦轉任務（AI）」設定 key 後，可以按「🔄 B4 重新產生」。'; if(st())st().textContent=ctx.aiNote; paintB4(ctx); return;}
   if(st())st().textContent='AI 撰寫 B4 中…（約 10～60 秒，可以先改其他格）';
   const my=ctx.aiSeq=(ctx.aiSeq||0)+1;
   try{
-    const r=await V9.callAI(cfg,pl.P,{timeout:90000});
+    const r=await V9.callAI(cfg,pl.P,{timeout:90000,lantern:'AI 撰寫週報 B4…'});
     if(CTX!==ctx||ctx.aiSeq!==my)return;
     const j=r.res||{}; let b4=String(j.b4||'').trim();
     if(b4){ctx.cells['B'+ctx.L.b4]=[RUN(b4)]; delete ctx.edited['B'+ctx.L.b4];}
@@ -8968,6 +8994,8 @@ async function download(ctx){
     }
     if(!saved){const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([u8],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})); a.download=name; document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},3000); MEM={name:name,bytes:u8};}
     window.__V17_LAST_WEEK__={name:name,bytes:u8};
+    try{ if(window.V19&&V19.state().inSys&&V19.state().mode==='edit'){ const nm={}; ctx.res.proj.forEach(p=>{nm[p.inst.name]=ctx.shortOf(p.inst);});
+      V19.api('wkPut',{rep:ctx.P.rep,s:ctx.P.s,e:ctx.P.e,b4:b4a,names:nm}).catch(()=>{}); } }catch(e){}
     lsSet(LS,{file:name,lastSheet:ctx.sheetName,lastEnd:ctx.P.e,at:Date.now()}); lsSet(LSD,null);
     closeEditor(); CTX=null; if(window.V17paintWeek)window.V17paintWeek();
     alert('✓ 已'+(saved?'存成':'下載')+'「'+name+'」\n'+(ctx.redo?'最前面那頁「'+ctx.sheetName+'」已重做。':'新的一頁「'+ctx.sheetName+'」在最前面。')+(saved?'\n下次產週報會直接用這份。':'\n下次產週報時，請選這份新下載的檔（或按【重設週報】）。'));
@@ -9230,8 +9258,10 @@ function getToken(){
     tokenClient.requestAccessToken(o);
   });
 }
-function login(){
-  return getToken().then(function(t){return api('login',{token:t});}).then(function(r){
+function LS(kind,txt,opt){ return window.V19L?window.V19L.start(kind,txt,opt):{set:function(){},creep:function(){},text:function(){},done:function(t,cb){if(cb)cb();},fail:function(){},hide:function(){}}; }
+function login(Lh){
+  return getToken().then(function(t){ if(Lh){Lh.set(25,'驗證 Google 帳號…');Lh.creep(40,3000);} return api('login',{token:t});}).then(function(r){
+    if(Lh&&r&&r.ok)Lh.set(42,'檢查權限…');
     if(!r||!r.ok){var e=new Error(errText(r));e.code=r&&r.err;throw e;}
     S.sess=r.sess; S.me=r.me; persist(); paintSplit(); applyTheme(); return r;
   });
@@ -9264,19 +9294,22 @@ function paintSplit(){
 function enterEdit(){
   if(S.busy)return;
   homeMsg('');
-  var first=S.sess?Promise.resolve():login();   /* 第一次：在按鈕的點擊裡直接叫出 Google 視窗 */
+  var Lh=LS('login',S.sess?'檢查權限…':'等待 Google 登入…',{p0:S.sess?30:5});
+  var first=S.sess?Promise.resolve():login(Lh);   /* 第一次：在按鈕的點擊裡直接叫出 Google 視窗 */
   busy(true);
-  first.then(function(){ homeMsg('讀取試算表中…'); return api('load',{mode:'edit'}); })
+  first.then(function(){ homeMsg('讀取試算表中…'); Lh.set(48,'讀取任務…'); Lh.creep(86,7000); return api('load',{mode:'edit'}); })
     .then(function(r){
       if(!r||!r.ok){
+        Lh.hide();
         if(r&&r.err==='view_only'){homeMsg('這個帳號只有檢視權限。　<button type="button" class="v19-link" data-act="view">改用檢視模式進入</button>',true);return;}
         if(r&&r.err==='auth'){paintSplit();homeMsg('登入已過期，請再按一次「編輯模式」。',true);return;}
         throw new Error(errText(r));
       }
       homeMsg(''); S.mode='edit';
-      loadRes(r,{first:true});
+      Lh.set(92,'整理畫面…');
+      return new Promise(function(ok){ setTimeout(function(){ try{loadRes(r,{first:true});}finally{Lh.done('完成');ok();} },40); });
     })
-    .catch(function(e){homeMsg(esc(e&&e.message||e),true);})
+    .catch(function(e){Lh.hide();homeMsg(esc(e&&e.message||e),true);})
     .then(function(){busy(false);});
 }
 function enterView(force){
@@ -9290,18 +9323,21 @@ function enterView(force){
       else if(b.dataset.a==='pv')enterView('preview'); });
     return;
   }
-  var first=S.sess?Promise.resolve():login();
+  var Lh=LS('login',S.sess?'檢查權限…':'等待 Google 登入…',{p0:S.sess?30:5});
+  var first=S.sess?Promise.resolve():login(Lh);
   busy(true);
-  first.then(function(){ homeMsg('讀取中…'); return api('load',{mode:'view'}); })
+  first.then(function(){ homeMsg('讀取中…'); Lh.set(48,'讀取任務…'); Lh.creep(86,6000); return api('load',{mode:'view'}); })
     .then(function(r){
       if(!r||!r.ok){
+        Lh.hide();
         if(r&&r.err==='auth'){paintSplit();homeMsg('登入已過期，請再按一次「檢視模式」。',true);return;}
         throw new Error(errText(r));
       }
       homeMsg(''); S.mode=r.preview?'preview':'view';
-      loadRes(r,{first:true});
+      Lh.set(92,'整理畫面…');
+      return new Promise(function(ok){ setTimeout(function(){ try{loadRes(r,{first:true});}finally{Lh.done('完成');ok();} },40); });
     })
-    .catch(function(e){homeMsg(esc(e&&e.message||e),true);})
+    .catch(function(e){Lh.hide();homeMsg(esc(e&&e.message||e),true);})
     .then(function(){busy(false);});
 }
 /* ---------- 第 3 批：AI 由 Apps Script 代打 ---------- */
@@ -9354,11 +9390,12 @@ function loadRes(r,opt){
 function reload(){
   if(S.saving)return;
   var p=D().pending().total?D().payload():null;
-  toast('重新讀取試算表…');
+  var Lh=LS('load','重新讀取試算表…',{p0:10}); Lh.creep(85,5000);
   flushStage().then(function(){return api('load',loadArgs({noStage:true}));}).then(function(r){
     if(!r||!r.ok)throw new Error(errText(r));
-    loadRes(r,{payload:p}); toast(p?'已重新讀取，你還沒儲存的變更已套回':'已重新讀取');
-  }).catch(function(e){toast('讀取失敗：'+(e.message||e),5000);});
+    Lh.set(92,'整理畫面…');
+    setTimeout(function(){ try{loadRes(r,{payload:p});}finally{Lh.done('完成');} toast(p?'已重新讀取，你還沒儲存的變更已套回':'已重新讀取'); },40);
+  }).catch(function(e){Lh.hide();toast('讀取失敗：'+(e.message||e),5000);});
 }
 function quietReload(){
   if(!S.inSys||S.saving||S.loading||document.hidden)return;
@@ -9435,15 +9472,18 @@ function save(){
   if(S.saving||!S.inSys)return Promise.resolve(false);
   if(!D().pending().total){toast('目前沒有要儲存的變更');return Promise.resolve(true);}
   S.saving=true; paintBar('儲存中…');
+  var nTot=D().pending().total, Lh=LS('save','寫入 '+nTot+' 筆…',{p0:8}); Lh.creep(80,Math.min(9000,2500+nTot*300));
   return flushStage().then(function(){return D().cloudSave();}).then(function(out){
-    if(!out||!out.ok){S.saving=false; paintBar(); if(out&&out.lines)infoDlg('沒有儲存',out.lines.join('\n')); return false;}
-    if(out.none){S.saving=false; paintBar(); return true;}
+    if(!out||!out.ok){S.saving=false; paintBar(); Lh.hide(); if(out&&out.lines)infoDlg('沒有儲存',out.lines.join('\n')); return false;}
+    if(out.none){S.saving=false; paintBar(); Lh.hide(); return true;}
     S.saving=false;
+    Lh.set(90,'讀回確認…');
     loadRes(out.res,{});
+    Lh.done('已儲存');
     if(out.problems&&out.problems.length)infoDlg('已儲存，但有地方請確認',out.lines.join('\n'));
     else toast('✓ 已儲存到試算表（新增 '+out.n.news+'、修改 '+out.n.mods+'、刪除 '+out.n.dels+(out.n.tpl?'、範本 '+out.n.tpl:'')+'）');
     return true;
-  }).catch(function(e){S.saving=false; paintBar(); toast('儲存沒有完成：'+(e&&e.message||e),6000); return false;});
+  }).catch(function(e){S.saving=false; paintBar(); Lh.fail('沒有儲存'); toast('儲存沒有完成：'+(e&&e.message||e),6000); return false;});
 }
 function discardAll(){
   S.log=[]; clearTimeout(S.timer);
@@ -9532,7 +9572,7 @@ function leaveDlg(n,cb,o){
     +'<button type="button" class="v19-b bad" data-a="discard">放棄</button><button type="button" class="v19-b mute" data-a="stay" data-focus>停留</button><button type="button" class="v19-b pri" data-a="save">'+esc(o.ok||'儲存')+'</button></div>',{sm:true,onEsc:function(){cb('stay');}});
   d.el.addEventListener('click',function(e){var b=e.target.closest('[data-a]'); if(!b)return; d.close(); cb(b.dataset.a);});
 }
-function anyOverlay(){return !!document.querySelector('.m-back,.v19-back,#dgMask,#gdDlg,#pastDlg,#endPop,.v9-back,.pdlg-back,.fback,.v16-back,.v16-back3,#v18Ask');}
+function anyOverlay(){return !!document.querySelector('.m-back,.m-pop-back,.v19-pjpop,.v19-back,#dgMask,#gdDlg,#pastDlg,#endPop,.v9-back,.pdlg-back,.fback,.v16-back,.v16-back3,#v18Ask');}
 function armGuard(){
   if(S.guard)return; S.guard=true;
   try{history.pushState({v19:1},'');}catch(e){}
@@ -9540,7 +9580,7 @@ function armGuard(){
 }
 function onPop(){
   if(!S.inSys)return;
-  var ov=document.querySelector('.v19-back,#dgMask,#gdDlg,#pastDlg,#endPop,.v9-back,.pdlg-back,.fback,.v16-back,.v16-back3,#v18Ask');
+  var ov=document.querySelector('.v19-back,#dgMask,#gdDlg,#pastDlg,#endPop,.v9-back,.pdlg-back,.fback,.v16-back,.v16-back3,#v18Ask')||document.querySelector('.v19-pjpop');
   if(ov){ try{history.pushState({v19:1},'');}catch(e){}
     if(ov.classList.contains('m-back')){if(window.V19M)window.V19M.closeSheet(); else ov.remove(); return;}
     if(ov.classList.contains('v19-back')){ov.remove();return;}
@@ -9897,7 +9937,7 @@ html[data-theme] #post .v19-bar .v19-nt .c{display:inline-block;min-width:18px;m
    - 檢視模式（主管）一律用這套畫面：唯讀，只能在專案總覽留意見
    - 所有改動照舊走電腦版的資料核心（FULL.t），儲存／暫存由 v19Cloud 處理
    ================================================================ */
-var M={on:false,page:'ov',open:{},sel:{},tile:null,doneOpen:false,auto:false,
+var M={on:false,page:'ov',open:{},pop:null,sel:{},tile:null,doneOpen:false,auto:false,
   cal:{mon:null,mode:'due',done:false,pick:null},
   g:{span:'2w',over:false,st:null,q:'',qOpen:false,sl:null},
   notes:[],owner:'',draft:{},reply:null,conv:{},readQ:{},sheet:null,rt:null,drag:null,undo:null,noclick:0};
@@ -9989,12 +10029,15 @@ function soon(){ if(!M.on)return; clearTimeout(M.rt); M.rt=setTimeout(function()
 function render(){
   if(!M.on)return;
   var r=root(), y=window.scrollY, a=document.activeElement, kid=(a&&r.contains(a)&&a.dataset)?a.dataset.keep:null, s0=null,s1=null;
+  var pp=r.querySelector('.m-pop'), py=pp?pp.scrollTop:0, pk0=pp?M.pop:null;
   if(kid){try{s0=a.selectionStart;s1=a.selectionEnd;}catch(e){}}
   var main=M.page==='cal'?calHTML():(M.page==='gantt'?ganttHTML():ovHTML());
   r.innerHTML=(isView()?vbar():'')+'<main class="m-main">'+main+'</main>'+nav()+(M.page==='cal'&&!isView()?fab():'');
   r.classList.toggle('has-fab',M.page==='cal'&&!isView());
   if(kid){var el=r.querySelector('[data-keep="'+kid+'"]'); if(el){try{el.focus({preventScroll:true});el.setSelectionRange(s0,s1);}catch(e){}}}
   window.scrollTo(0,y);
+  var pp2=r.querySelector('.m-pop'); if(pp2&&pk0===M.pop)pp2.scrollTop=py;
+  document.body.classList.toggle('m-poplock',!!(M.pop&&M.page==='ov'));
   if(M.page==='gantt')ganttAfter();
   if(M.sheet)sheetRender(true);
   readSoon();
@@ -10057,7 +10100,6 @@ function ovHTML(){
     h+='<div class="m-filter">只看「'+{over:'逾期',open:'未完成',wait:'等待中',pause:'暫停',done:'已完成'}[M.tile]+'」的專案（'+list.length+'）<button type="button" data-tile="'+M.tile+'">看全部</button></div>'; }
   var open=list.filter(function(x){return x.s.st!=='已完成';}).sort(function(a,b){return a.s.r-b.s.r||String(a.s.d||'9').localeCompare(String(b.s.d||'9'));});
   var done=list.filter(function(x){return x.s.st==='已完成';}).sort(function(a,b){return String(b.s.d).localeCompare(String(a.s.d));});
-  if(!M.auto&&open.length&&!Object.keys(M.open).length){M.open[open[0].i.key]=1;M.auto=true;}
   h+='<div class="m-list">';
   if(!open.length&&!done.length)h+='<div class="m-empty">沒有符合的專案</div>';
   open.forEach(function(x){h+=card(x.i,x.s);});
@@ -10066,7 +10108,9 @@ function ovHTML(){
       if(M.tile!=='done')h+='<button type="button" class="m-more" data-act="donefold">收起已完成的專案</button>';}
     else h+='<button type="button" class="m-more" data-act="donefold">看已完成的專案（'+done.length+'）</button>';
   }
-  return h+'</div>';
+  h+='</div>';
+  if(M.pop){ var pi=instByKey(M.pop); if(pi)h+=popHTML(pi,pstat(pi)); else M.pop=null; }
+  return h;
 }
 function noteBanner(){
   var n=M.notes||[];
@@ -10098,25 +10142,53 @@ function segColor(n,on){
   if(n.firm)return stc(n.st).c;
   return '#E7DFD3';
 }
+/* 第 4 批：專案卡直接顯示步驟箭頭（目前／逾期節點放大寫步驟名；做完的收成一格；後面最多 2 格，其餘 +n） */
+function arrowsHTML(inst){
+  var all=nodesOf(inst), ns=all.filter(function(n){return !n.x;}); if(!ns.length)return '';
+  var cur=(inst.ch&&inst.ch.cur!=null)?inst.ch.nodes[inst.ch.cur]:null;
+  var K=ns.map(function(n){ if(n.skip)return 'skip'; if(n.firm&&n.done)return 'done'; if(n.firm&&n.st==='逾期')return 'od'; if(n===cur)return 'cur'; return 'fut'; });
+  var A=function(i,cls,txt,sub){ return '<span class="m-a '+cls+(i===0?' first':'')+'" data-si="'+i+'">'+txt+(sub?'<small>'+sub+'</small>':'')+'</span>'; };
+  var out=[], j=0; while(j<ns.length&&(K[j]==='done'||K[j]==='skip'))j++;
+  if(j>=2)out.push('<span class="m-a done first" data-si="'+(j-1)+'">'+esc(ns[0].tp.no+'–'+ns[j-1].tp.no)+' ✓</span>');
+  else if(j===1)out.push(A(0,'done',esc(ns[0].tp.no)));
+  var last=-1; for(var x=j;x<ns.length;x++)if(K[x]==='od'||K[x]==='cur')last=x;
+  if(last<0)last=j-1;
+  for(x=j;x<ns.length;x++){
+    if(x>last+2){ out.push('<span class="m-a more" data-si="'+x+'">+'+(ns.length-x)+'</span>'); break; }
+    var n=ns[x];
+    if(K[x]==='od'||K[x]==='cur')out.push(A(x,K[x]+' wide',esc(n.tp.no+' '+n.tp.name),n.e?(K[x]==='od'?'逾期 ':'')+md(n.e):''));
+    else out.push(A(x,K[x],esc(n.tp.no)));
+  }
+  return '<div class="m-arw" data-act="card" aria-label="步驟">'+out.join('')+'</div>';
+}
 function card(inst,s){
-  var k=inst.key, open=!!M.open[k], c=stc(s.st);
+  var k=inst.key, c=stc(s.st);
   var bd=s.st==='逾期'?'color:#fff;background:#B43E32':'color:'+c.c+';background:'+c.bg;
-  var h='<section class="m-card" data-pk="'+esc(k)+'"><button type="button" class="m-ch" data-act="card" aria-expanded="'+open+'">'
-    +'<span class="nm">'+esc(dispName(inst.name))+'<span class="cat">'+esc(inst.cat||'')+'</span></span><span class="m-bdg" style="'+bd+'">'+esc(s.txt)+'</span></button>';
-  if(!open)return h+'</section>';
+  return '<section class="m-card" data-pk="'+esc(k)+'"><button type="button" class="m-ch" data-act="card" aria-haspopup="dialog">'
+    +'<span class="nm">'+esc(dispName(inst.name))+'<span class="cat">'+esc(inst.cat||'')+'</span></span><span class="m-bdg" style="'+bd+'">'+esc(s.txt)+'</span></button>'
+    +arrowsHTML(inst)+'</section>';
+}
+function popHTML(inst,s){
+  var k=inst.key, c=stc(s.st);
+  var bd=s.st==='逾期'?'color:#fff;background:#B43E32':'color:'+c.c+';background:'+c.bg;
+  var h='<div class="m-pop-back"><div class="m-pop" role="dialog" aria-modal="true" aria-label="'+esc(dispName(inst.name))+'">'
+    +'<button type="button" class="m-popx" data-act="popclose" aria-label="關閉">✕</button>'
+    +'<section class="m-card m-full" data-pk="'+esc(k)+'"><div class="m-ch"><span class="nm">'+esc(dispName(inst.name))+'<span class="cat">'+esc(inst.cat||'')+'</span></span><span class="m-bdg" style="'+bd+'">'+esc(s.txt)+'</span></div>';
   var ns=nodesOf(inst), si=selIdx(inst,ns), n=ns[si];
   if(ns.length>1)h+='<div class="m-segs" aria-hidden="true">'+ns.map(function(x,i){return '<i style="background:'+segColor(x,i===si)+'"></i>';}).join('')+'</div>';
   if(ns.length)h+='<div class="m-steps" role="tablist">'+ns.map(function(x,i){
     var cls=(i===si?' on':'')+(x.firm&&x.done?' done':'')+(x.firm&&x.st==='逾期'?' over':'');
     return '<button type="button" role="tab" class="m-step'+cls+'" data-step="'+i+'" aria-selected="'+(i===si)+'">'+(x.x?'':circ(x.tp.no)+' ')+esc(x.tp.name)+(x.firm&&x.done?' ✓':'')+'</button>';}).join('')+'</div>';
   h+='<div class="m-sel" data-swipe="step">'+(n?stepBody(inst,n):'<div class="m-wr"><span class="emp">這個專案還沒有步驟</span></div>')+'</div>';
-  return h+'</section>';
+  return h+'</section><div class="v19-tri" hidden><span>小技巧：對子任務<b>連點三下</b>，直接到甘特圖打開。</span><button type="button" data-trix="1" aria-label="知道了">知道了</button></div></div></div>';
 }
+function openPop(key,si){ M.pop=key; if(si!=null&&!isNaN(si))M.sel[key]=si; M.reply=null; render(); }
+function closePop(){ if(!M.pop)return false; M.pop=null; M.reply=null; render(); return true; }
 function stepLabel(n){return n?(n.x?n.tp.name:(n.tp.no+'. '+n.tp.name)):'';}
 function stepBody(inst,n){
   var h='', ts=(n.tasks||[]).filter(real);
   if(ts.length)ts.forEach(function(t){var c=stc(t.st);
-    h+='<div class="m-sub"><span class="t"><i class="m-dot" style="background:'+c.c+'"></i><span>'+esc(t.n||t.nf)+'</span></span><span class="d">'+(t.s||t.e?md(t.s||t.e)+(t.e&&t.e!==t.s?' – '+md(t.e):''):'未排日期')+'</span></div>';});
+    h+='<div class="m-sub" data-v19ti="'+(FULL.t||[]).indexOf(t)+'"><span class="t"><i class="m-dot" style="background:'+c.c+'"></i><span>'+esc(t.n||t.nf)+'</span></span><span class="d">'+(t.s||t.e?md(t.s||t.e)+(t.e&&t.e!==t.s?' – '+md(t.e):''):'未排日期')+'</span></div>';});
   else if(n.pred)h+='<div class="m-sub pred"><span class="t"><i class="m-dot" style="background:#C9BFB2"></i><span>推測 '+md(n.s)+' – '+md(n.e)+'・還沒排入</span></span></div>';
   else if(n.gap)h+='<div class="m-sub pred"><span class="t"><span>待補排（後面的步驟已經排了）</span></span></div>';
   else if(n.skip)h+='<div class="m-sub pred"><span class="t"><span>已略過</span></span></div>';
@@ -10491,7 +10563,7 @@ function readSoon(){
   clearTimeout(M.rq);
   if(M.on){ // 打開中的卡片：有未讀就標已讀
     $$('#v19m .m-card[data-pk]').forEach(function(c){
-      if(!M.open[c.dataset.pk])return; var inst=null; insts().forEach(function(i){if(i.key===c.dataset.pk)inst=i;}); if(!inst)return;
+      if(M.pop!==c.dataset.pk||!c.classList.contains('m-full'))return; var inst=null; insts().forEach(function(i){if(i.key===c.dataset.pk)inst=i;}); if(!inst)return;
       (M.notes||[]).forEach(function(x){ if(x.p===inst.name&&!x.read&&(isOwner()?!x.fromOwner:x.fromOwner))M.readQ[x.id]=1; });
     });
   }
@@ -10520,7 +10592,8 @@ function onKey(e){
 function onClick(e){
   if(Date.now()-M.noclick<350){e.preventDefault();return;}
   var t=e.target;
-  var pg=t.closest('[data-pg]'); if(pg){ if(M.page!==pg.dataset.pg){M.page=pg.dataset.pg; keep(); M.g.sl=null; closeSheet(); render(); window.scrollTo(0,0);} return; }
+  if(t.classList&&t.classList.contains('m-pop-back')){closePop();return;}
+  var pg=t.closest('[data-pg]'); if(pg){ if(M.page!==pg.dataset.pg){M.page=pg.dataset.pg; M.pop=null; keep(); M.g.sl=null; closeSheet(); render(); window.scrollTo(0,0);} return; }
   var tl=t.closest('[data-tile]'); if(tl){M.tile=M.tile===tl.dataset.tile?null:tl.dataset.tile; render(); return;}
   var stp=t.closest('[data-step]'); if(stp){var c=stp.closest('[data-pk]'); M.sel[c.dataset.pk]=+stp.dataset.step; render(); return;}
   var cm=t.closest('[data-cmode]'); if(cm){M.cal.mode=cm.dataset.cmode; keep(); M._sp=null; render(); return;}
@@ -10535,7 +10608,8 @@ function onClick(e){
     case 'logout': V().logout(); break;
     case 'endprev': location.reload(); break;
     case 'swacc': V().switchAcc(); break;
-    case 'card': M.open[key]=!M.open[key]; M.reply=null; render(); break;
+    case 'card': var sa=t.closest('[data-si]'); openPop(key,sa?+sa.dataset.si:null); break;
+    case 'popclose': closePop(); break;
     case 'donefold': M.doneOpen=!M.doneOpen; render(); break;
     case 'addwr': addWr(key); break;
     case 'sendnt': sendNote(key); break;
@@ -10598,9 +10672,9 @@ function goProj(p,prefill){
   var inst=null; insts().forEach(function(i){if(i.name===p)inst=i;});
   if(!inst){toast('找不到這個專案（可能已改名）');return null;}
   closeSheet(); if(!M.on){setPref('m');V().refreshUI();}
-  M.page='ov'; keep(); M.tile=null; M.open[inst.key]=1; if(prefill!=null){M.draft['wr-'+inst.key]=prefill;M.conv[inst.key]=1;}
+  M.page='ov'; keep(); M.tile=null; M.pop=inst.key; if(prefill!=null){M.draft['wr-'+inst.key]=prefill;M.conv[inst.key]=1;}
   render();
-  setTimeout(function(){var c=$('[data-pk="'+(window.CSS&&CSS.escape?CSS.escape(inst.key):inst.key)+'"]'); if(c){c.scrollIntoView({block:'start',behavior:'smooth'}); var i=c.querySelector('[data-wr]'); if(prefill!=null&&i)i.focus({preventScroll:true});}},60);
+  setTimeout(function(){var c=$('.m-pop .m-full[data-pk="'+(window.CSS&&CSS.escape?CSS.escape(inst.key):inst.key)+'"]'); if(c){var i=c.querySelector('[data-wr]'); if(prefill!=null&&i)i.focus({preventScroll:true});}},60);
   return inst;
 }
 function conv(id){
@@ -10663,6 +10737,16 @@ function menu(el){
 
 /* ---------------- 對外 ---------------- */
 window.V19M={
+  closePop:closePop, popKey:function(){return M.pop;},
+  openTask:function(ti){
+    var t=(FULL.t||[])[ti]; if(!t)return;
+    M.pop=null; M.page='gantt'; keep(); closeSheet(); render(); window.scrollTo(0,0);
+    setTimeout(function(){
+      var b=$('#v19m .gb[data-ti="'+ti+'"]');
+      if(b){ try{b.scrollIntoView({block:'center',inline:'center'});}catch(e){} b.classList.add('v19-flash'); setTimeout(function(){b.classList.remove('v19-flash');},1600); }
+      setTimeout(function(){ openSheet({k:'task',ti:ti}); },b?520:60);
+    },120);
+  },
   loaded:function(res){ M.notes=(res&&res.notes)||M.notes||[]; if(res&&res.owner)M.owner=res.owner; loadShort(); M._sp=null; sync(); if(M.on)render(); },
   sync:sync, render:function(){M._sp=null;soon();}, paint:paint, soon:function(){M._sp=null;soon();},
   isOn:function(){return M.on;},
@@ -10670,16 +10754,345 @@ window.V19M={
   notes:function(){return M.notes||[];},
   openNotes:openNotes, toMobile:function(){setPref('m');sync();},
   closeSheet:function(){var had=!!M.sheet; closeSheet(); return had;},
-  back:function(){ if(!M.on)return false; if(M.page!=='ov'){M.page='ov';keep();render();window.scrollTo(0,0);return true;} return false; },
+  back:function(){ if(!M.on)return false; if(M.pop){closePop();return true;} if(M.page!=='ov'){M.page='ov';keep();render();window.scrollTo(0,0);return true;} return false; },
   draftNote:function(){ var k=Object.keys(M.draft).filter(function(x){return x.indexOf('nt-')===0&&String(M.draft[x]).trim();})[0]; return k?k.slice(3):null; },
   dropDraft:function(){ Object.keys(M.draft).forEach(function(x){if(x.indexOf('nt-')===0)M.draft[x]='';}); },
-  sendDraft:function(){ var k=window.V19M.draftNote(); if(k){M.page='ov';M.open[k]=1;sendNote(k);} },
+  sendDraft:function(){ var k=window.V19M.draftNote(); if(k){M.page='ov';M.pop=k;sendNote(k);} },
   shortName:shortName, _M:M
 };
 try{matchMedia('(max-width:760px)').addEventListener('change',function(){ if(!pref())sync(); });}catch(e){}
 window.addEventListener('resize',function(){ if(M.on&&M.page==='gantt'&&!M.drag){clearTimeout(M.rz);M.rz=setTimeout(render,200);} });
 var prevExp=window.V17onExp;
 window.V17onExp=function(){ var r; if(prevExp)r=prevExp.apply(this,arguments); try{ if(M.on){M._sp=null;soon();} }catch(e){} return r; };
+})();
+</script>
+
+<style id="v19b4Css">
+/* ================= v19 第 4 批（2026-12-10 grill）：登入按鈕回到原尺寸、封面填滿、燈籠過場 ================= */
+/* 1. 登入按鈕：保留【編輯模式｜檢視模式】兩半，大小回到原本「連結 Excel 檔」那顆（寬 66%、深色雙圈邊框、跟著畫面縮放） */
+#desk .v19-split{width:66%;min-width:236px;max-width:none;height:calc(30px + 1.5em);margin:1.2em auto 4px;border-radius:999px;border:1px solid var(--p);
+  background:var(--tab);box-shadow:0 2px 5px rgba(82,54,36,.16);font-size:max(15px,1.05cqw);overflow:hidden}
+#desk .v19-split::after{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:2;box-shadow:inset 0 0 0 2px var(--p),inset 0 0 0 3px var(--il)}
+html[data-theme] #desk .v19-split button.ed,html[data-theme] #desk .v19-split button.ed:not(:disabled):hover{clip-path:polygon(0 0,56% 0,48% 100%,0 100%);padding:0 0 0 8%;justify-content:center;align-items:flex-start}
+html[data-theme] #desk .v19-split button.vw,html[data-theme] #desk .v19-split button.vw:not(:disabled):hover{clip-path:polygon(58% 0,100% 0,100% 100%,50% 100%);padding:0 8% 0 0;justify-content:center;align-items:flex-end}
+#desk .v19-split b{font-size:1em;font-weight:700;letter-spacing:.14em;line-height:1.2;white-space:nowrap}
+#desk .v19-split small,#desk .v19-split .v19-edsub{display:none!important}
+/* 2. 電腦版封面：填滿視窗、不捲動；插圖裁上下或左邊（男孩和小動物一定留著），右邊面板整塊放得下 */
+@media (min-width:1001px){
+  body.v15-home #post{min-height:0}
+  body.v15-home #hall{aspect-ratio:auto;height:100vh;height:100dvh}
+  body.v15-home #hall .scn{background-size:cover!important;background-position:28% 50%!important}
+  body.v15-home #desk{left:auto;right:0;width:max(34%,430px);top:0;bottom:0;padding:3.2vh 2.2%;
+    background:linear-gradient(90deg,rgba(252,246,236,0) 0,var(--bg) 7%)}
+}
+#desk>.v19-fit{display:flex;flex-direction:column;align-items:center;width:100%;transform-origin:50% 50%}
+/* 手機版封面：不放插圖，logo 縮小，內容垂直置中、一個畫面 */
+@media (max-width:760px){
+  body.v15-home #desk .emb{width:min(320px,72%)!important;margin-bottom:.7em}
+  body.v15-home #desk h2{font-size:clamp(24px,7.4vw,32px)!important}
+  body.v15-home #desk .v19-split{width:76%!important;max-width:330px!important;min-width:0}
+  body.v15-home #desk .mcard{min-height:0}
+}
+
+/* 3. 燈籠過場：暗底＋淡金燈籠，火焰照進度由下往上填滿 */
+.v19L{position:fixed;inset:0;z-index:9800;display:flex;align-items:center;justify-content:center;background:rgba(24,16,12,.74);
+  -webkit-backdrop-filter:blur(1.5px);backdrop-filter:blur(1.5px);opacity:0;transition:opacity .22s ease;color:#F4E6CB;font-family:inherit}
+.v19L.on{opacity:1}
+.v19L .lz-box{display:flex;flex-direction:column;align-items:center;text-align:center;padding:20px;max-width:88vw}
+.v19L svg{display:block;width:min(190px,46vw);height:min(190px,46vw);overflow:visible;flex:none}
+.v19L .lz-tx{margin-top:10px;font-size:15px;letter-spacing:.18em;min-height:22px}
+.v19L .lz-bar{width:220px;max-width:70vw;height:3px;border-radius:2px;background:rgba(244,230,203,.22);margin-top:14px;overflow:hidden}
+.v19L .lz-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#E8792E,#FFD27A);border-radius:2px}
+.v19L .lz-pc{margin-top:8px;font-size:12px;letter-spacing:.08em;opacity:.72}
+.v19L .lz-bt{display:flex;gap:10px;margin-top:18px}
+.v19L .lz-bt button,html[data-theme] .v19L .lz-bt button,html[data-theme] .v19L .lz-bt button:not(:disabled):hover{height:36px;padding:0 18px;border-radius:18px;border:1px solid rgba(244,230,203,.55);background:transparent;color:#F4E6CB;font:inherit;font-size:13.5px;cursor:pointer;letter-spacing:.06em}
+html[data-theme] .v19L .lz-bt button:hover{background:rgba(244,230,203,.12)}
+html[data-theme] .v19L .lz-bt button.go,html[data-theme] .v19L .lz-bt button.go:not(:disabled):hover{background:#F4E6CB;color:#3A2A22;border-color:#F4E6CB;font-weight:700}
+.v19L .fl{transform-box:fill-box;transform-origin:50% 100%;animation:v19Flick 1.3s ease-in-out infinite alternate}
+@keyframes v19Flick{0%{transform:scale(1,1)}35%{transform:scale(.97,1.04)}70%{transform:scale(1.02,.97)}100%{transform:scale(.99,1.03)}}
+.v19L .glow{transition:opacity .3s}
+@media (prefers-reduced-motion:reduce){.v19L .fl{animation:none}.v19L{transition:none}}
+/* 先做別的：縮到右下角繼續燒 */
+.v19Lchip,html[data-theme] .v19Lchip,html[data-theme] .v19Lchip:not(:disabled):hover{position:fixed;right:18px;bottom:18px;z-index:9700;display:flex;align-items:center;gap:10px;padding:8px 16px 8px 10px;border-radius:999px;
+  background:rgba(36,25,19,.92);color:#F4E6CB;box-shadow:0 10px 28px rgba(0,0,0,.28);font-size:13px;cursor:pointer;border:0;font-family:inherit;letter-spacing:.04em}
+.v19Lchip svg{display:block;width:38px;height:38px;flex:none}
+html[data-theme] .v19Lchip.ok{background:#3E5F4F}
+body.v19-m .v19Lchip{bottom:84px}
+
+/* 4. 專案總覽：點開改成置中彈跳視窗（電腦版） */
+.v19-pjpop{position:fixed;inset:0;z-index:55;background:rgba(57,49,48,.36);display:flex;align-items:flex-start;justify-content:center;padding:6vh 20px 5vh;overflow:auto;overscroll-behavior:contain}
+.v19-pjdlg{position:relative;width:min(1040px,100%);background:var(--card,#FFFDF8);border-radius:22px;box-shadow:0 24px 60px rgba(40,30,25,.32);padding:16px 18px 14px;box-sizing:border-box;animation:v19pjIn .18s ease-out}
+@keyframes v19pjIn{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.v19-pjdlg{animation:none}}
+html[data-theme] .v19-pjx,html[data-theme] .v19-pjx:not(:disabled):hover{position:absolute;top:10px;right:12px;z-index:3;width:34px;height:34px;padding:0;border-radius:17px;border:1px solid var(--border2);background:var(--card);color:var(--text2);font-size:15px;line-height:1;cursor:pointer;box-shadow:none}
+html[data-theme] .v19-pjx:hover{background:var(--surface1);color:var(--text)}
+.v19-pjpop .pjitem{margin:0}
+.v19-pjpop .v17-card{border:0;box-shadow:none;margin:0;padding-right:40px}
+.v19-pjpop .v17-col{display:none!important}
+.v19-pjpop .v17-tl li{-webkit-user-select:none;user-select:none;cursor:default}
+.pjitem.v19-popsrc>.pjrow{box-shadow:0 0 0 2px var(--p)}
+html.v19-pjopen,html.v19-pjopen body{overflow:hidden}
+html.v19-pjopen #tt{z-index:58}
+html.v19-pjopen .endpop,html.v19-pjopen .v16-lpop{z-index:58}
+html.v19-pjopen #weMask{z-index:58}
+/* 手機版：專案卡直接顯示箭頭，點開置中視窗 */
+#v19m .m-arw{display:flex;align-items:stretch;margin-top:11px;overflow:hidden;cursor:pointer}
+#v19m .m-a{flex:none;display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 13px 0 15px;margin-right:-5px;font-size:12.5px;font-weight:600;white-space:nowrap;
+  clip-path:polygon(0 0,calc(100% - 8px) 0,100% 50%,calc(100% - 8px) 100%,0 100%,8px 50%);background:#E6E1EF;color:#6D6480}
+#v19m .m-a.first{padding-left:11px;clip-path:polygon(0 0,calc(100% - 8px) 0,100% 50%,calc(100% - 8px) 100%,0 100%);border-radius:6px 0 0 6px}
+#v19m .m-a.done{background:#D3E2D6;color:#4F6B58}
+#v19m .m-a.skip{background:#EEE9E1;color:#A89F94}
+#v19m .m-a.more{background:#F2ECE3;color:#8C8078;font-weight:500}
+#v19m .m-a.wide{flex:0 1 auto;min-width:0;font-weight:700;color:#fff;overflow:hidden;text-overflow:ellipsis}
+#v19m .m-a.wide small{font-weight:400;opacity:.9;font-size:11.5px;flex:none}
+#v19m .m-a.od{background:#B43E32}
+#v19m .m-a.cur{background:#487F80}
+#v19m .m-a.wide{display:inline-flex}
+#v19m .m-a.wide>*{flex:none}
+.m-pop-back{position:fixed;inset:0;z-index:8400;background:rgba(40,30,26,.38);display:flex;align-items:center;justify-content:center;padding:max(14px,env(safe-area-inset-top)) 12px max(14px,env(safe-area-inset-bottom));animation:v19fade .16s ease-out}
+@keyframes v19fade{from{opacity:0}to{opacity:1}}
+.m-pop{position:relative;width:100%;max-width:540px;max-height:100%;overflow:auto;overscroll-behavior:contain;background:var(--mcard,#FFFDF8);border-radius:26px;box-shadow:0 22px 56px rgba(40,30,25,.32);animation:v19pjIn .18s ease-out}
+.m-pop .m-card.m-full{margin:0;box-shadow:none;padding:18px 16px 16px;background:transparent}
+.m-pop .m-full .m-ch{padding-right:40px}
+html[data-theme] #v19m .m-popx,html[data-theme] #v19m .m-popx:not(:disabled):hover{position:absolute;top:12px;right:12px;z-index:3;width:34px;height:34px;padding:0;border-radius:17px;border:0;background:var(--mchip,#F4EEE4);color:var(--mmute,#726963);font-size:15px}
+body.m-poplock{overflow:hidden}
+@media (prefers-reduced-motion:reduce){.m-pop,.m-pop-back{animation:none}}
+/* 連點三下的提示、甘特圖閃一下 */
+.v19-tri{display:flex;align-items:center;gap:10px;margin:12px 4px 2px;padding:9px 12px;border-radius:12px;background:#FBF3E4;color:#6A5330;font-size:12.5px;line-height:1.5}
+.v19-tri[hidden]{display:none}
+html[data-theme] .v19-tri button,html[data-theme] .v19-tri button:not(:disabled):hover{margin-left:auto;flex:none;height:28px;padding:0 12px;border-radius:14px;border:1px solid #D9C39C;background:transparent;color:#6A5330;font-size:12px;box-shadow:none}
+.v19-flash{animation:v19Flash .5s ease-in-out 3}
+@keyframes v19Flash{0%,100%{box-shadow:0 0 0 0 rgba(217,130,43,0)}50%{box-shadow:0 0 0 4px rgba(217,130,43,.75)}}
+.v19-row-flash{animation:v19RowFlash 1.5s ease-out}
+@keyframes v19RowFlash{0%{background:rgba(255,205,120,.55)}100%{background:transparent}}
+</style>
+<script id="v19b4">
+(function(){
+'use strict';
+/* ================================================================
+   v19 第 4 批（2026-12-10 grill 共識）
+   - 封面：電腦版填滿視窗、面板內容放不下時整塊等比縮小
+   - V19L：燈籠過場（登入、儲存、重新讀取、AI 演算）
+   ================================================================ */
+var RM=function(){try{return matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){return false;}};
+
+/* ---------- 封面：面板整塊放進一個畫面 ---------- */
+function fitDesk(){
+  var d=document.getElementById('desk'); if(!d)return;
+  var w=d.querySelector(':scope>.v19-fit');
+  if(!w){ w=document.createElement('div'); w.className='v19-fit'; while(d.firstChild)w.appendChild(d.firstChild); d.appendChild(w); }
+  if(!document.body.classList.contains('v15-home')||window.innerWidth<=1000){w.style.transform='';return;}
+  w.style.transform='';
+  var cs=getComputedStyle(d), avail=d.clientHeight-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom), h=w.scrollHeight;
+  var availW=d.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight);
+  var s=Math.min(1,avail/h,availW/Math.max(1,w.scrollWidth));
+  w.style.transform=s<0.999?'scale('+s.toFixed(3)+')':'';
+}
+var fitT=null;
+function fitSoon(){clearTimeout(fitT);fitT=setTimeout(fitDesk,60);}
+window.addEventListener('resize',fitSoon);
+var fitTries=0, fitIv=setInterval(function(){ if(document.getElementById('desk')&&document.querySelector('.v19-split')){fitDesk();clearInterval(fitIv);} else if(++fitTries>60)clearInterval(fitIv); },150);
+document.addEventListener('click',function(e){ if(e.target.closest&&e.target.closest('#desk'))fitSoon(); },true);
+window.V19fit=fitDesk;
+
+/* ---------- 燈籠 SVG（照參考圖重描；線條淡金，火焰依進度填滿） ---------- */
+var LID=0;
+function lantern(id){
+  var C='#F3E2C2';
+  return '<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">'
+   +'<defs>'
+   +'<radialGradient id="g'+id+'" cx="50%" cy="55%" r="50%"><stop offset="0" stop-color="#FFD58A" stop-opacity=".95"/><stop offset=".45" stop-color="#FFB45A" stop-opacity=".35"/><stop offset="1" stop-color="#FF9F40" stop-opacity="0"/></radialGradient>'
+   +'<linearGradient id="f'+id+'" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#E0501F"/><stop offset=".5" stop-color="#FF9B33"/><stop offset="1" stop-color="#FFE9A8"/></linearGradient>'
+   +'<clipPath id="c'+id+'"><rect class="clip" x="0" y="140" width="200" height="200"/></clipPath>'
+   +'<path id="p'+id+'" d="M100 78c5 10 16 17 16 33a16 16 0 0 1-32 0c0-8 4-13 7-18 1 6 3 9 6 10-2-9 0-18 3-25z"/>'
+   +'<path id="q'+id+'" d="M100 104c3 5 7 8 7 14a7 7 0 0 1-14 0c0-4 2-7 3-9 1 3 2 4 3 4 0-4 0-7 1-9z"/>'
+   +'</defs>'
+   +'<circle class="glow" cx="100" cy="108" r="78" fill="url(#g'+id+')" opacity="0"/>'
+   /* 吊環、蓋子 */
+   +'<g fill="none" stroke="'+C+'" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">'
+   +'<circle cx="100" cy="17" r="8"/><path d="M100 25v6"/>'
+   +'<path d="M70 58c3-14 15-24 30-24s27 10 30 24"/>'
+   +'<path d="M60 58h80"/><path d="M64 66h72"/>'
+   /* 燈身：外框、中柱、斜格窗 */
+   +'<path d="M68 66l-4 72h72l-4-72"/>'
+   +'<path d="M86 66v72M114 66v72" stroke-width="3.2"/>'
+   +'<path d="M68 72l18 22M86 72l-18 22M68 112l18 22M86 112l-18 22M114 72l18 22M132 72l-18 22M114 112l18 22M132 112l-18 22" stroke-width="2.2" opacity=".75"/>'
+   /* 底座 */
+   +'<path d="M56 138h88l-7 10H63z"/><path d="M70 148l5 9h50l5-9"/>'
+   +'</g>'
+   +'<path d="M93 34h14l-2-5h-10z" fill="'+C+'"/>'
+   /* 窗內暖光（跟進度變亮） */
+   +'<rect class="pane" x="87" y="68" width="26" height="68" rx="3" fill="#FFC772" opacity="0"/>'
+   /* 火焰：外框＋依進度由下往上填滿 */
+   +'<g class="fl"><use href="#p'+id+'" fill="none" stroke="'+C+'" stroke-width="3.4" stroke-linejoin="round"/>'
+   +'<g clip-path="url(#c'+id+')"><use href="#p'+id+'" fill="url(#f'+id+')"/><use href="#q'+id+'" fill="#FFF4D2" opacity=".85"/></g></g>'
+   /* 星點、光芒 */
+   +'<g fill="'+C+'"><path d="M40 40l3 8 8 3-8 3-3 8-3-8-8-3 8-3z"/><path d="M160 40l3 8 8 3-8 3-3 8-3-8-8-3 8-3z"/><path d="M28 74l2 4 4 2-4 2-2 4-2-4-4-2 4-2z"/><path d="M172 74l2 4 4 2-4 2-2 4-2-4-4-2 4-2z"/></g>'
+   +'<g stroke="'+C+'" stroke-width="3.6" stroke-linecap="round" opacity=".9"><path d="M46 100h-12M154 100h12M50 82l-9-6M150 82l9-6M50 118l-9 6M150 118l9 6"/></g>'
+   /* 兩側小花和葉子 */
+   +'<g fill="none" stroke="'+C+'" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">'
+   +'<path d="M40 146c-6-7-2-14 4-12 0-7 9-8 10-2 6-3 11 4 6 9 6 2 4 11-3 10 0 7-9 8-11 2-6 3-11-3-6-7z"/><circle cx="46" cy="148" r="3"/>'
+   +'<path d="M30 166c6-6 14-6 20-1M28 154c-6 2-8 8-6 13"/>'
+   +'<path d="M160 146c6-7 2-14-4-12 0-7-9-8-10-2-6-3-11 4-6 9-6 2-4 11 3 10 0 7 9 8 11 2 6 3 11-3 6-7z"/><circle cx="154" cy="148" r="3"/>'
+   +'<path d="M170 166c-6-6-14-6-20-1M172 154c6 2 8 8 6 13"/>'
+   +'</g></svg>';
+}
+function paintLantern(svg,p){
+  if(!svg)return; p=Math.max(0,Math.min(100,p))/100;
+  var clip=svg.querySelector('.clip'); if(clip)clip.setAttribute('y',(127-50*p).toFixed(1));     /* 火焰 y 78～127 */
+  var g=svg.querySelector('.glow'); if(g){g.setAttribute('opacity',(0.15+0.85*p).toFixed(2)); g.setAttribute('r',(40+44*p).toFixed(0));}
+  var pn=svg.querySelector('.pane'); if(pn)pn.setAttribute('opacity',(0.05+0.4*p).toFixed(2));
+}
+
+/* ---------- 過場控制 ---------- */
+var L={el:null,chip:null,p:0,target:0,raf:0,creep:null,kind:'',t0:0,hideT:null,opt:{},min:false,tok:0};
+function frame(){
+  L.raf=0;
+  if(L.creep){ var c=L.creep, t=(Date.now()-c.t0)/c.ms; L.target=Math.max(L.target,c.from+(c.to-c.from)*(1-Math.exp(-2.2*t))); }
+  var d=L.target-L.p; L.p+=Math.abs(d)<0.3?d:d*0.12;
+  var svgs=[]; if(L.el)svgs.push(L.el.querySelector('svg')); if(L.chip)svgs.push(L.chip.querySelector('svg'));
+  svgs.forEach(function(s){paintLantern(s,L.p);});
+  if(L.el){ var b=L.el.querySelector('.lz-bar i'); if(b)b.style.width=L.p.toFixed(1)+'%'; var pc=L.el.querySelector('.lz-pc'); if(pc)pc.textContent=Math.round(L.p)+'%'; }
+  if(L.chip){ var ct=L.chip.querySelector('.lz-ct'); if(ct&&!L.chip.classList.contains('ok'))ct.textContent=(L.opt.chip||'處理中')+' '+Math.round(L.p)+'%'; }
+  if(L.creep||Math.abs(L.target-L.p)>0.2)L.raf=requestAnimationFrame(frame);
+}
+function kick(){ if(!L.raf)L.raf=requestAnimationFrame(frame); }
+function build(){
+  var el=document.createElement('div'); el.className='v19L'; el.setAttribute('role','status'); el.setAttribute('aria-live','polite');
+  el.innerHTML='<div class="lz-box">'+lantern('L'+(++LID))+'<div class="lz-tx"></div><div class="lz-bar"><i></i></div><div class="lz-pc">0%</div><div class="lz-bt" hidden></div></div>';
+  document.body.appendChild(el);
+  el.querySelector('.lz-bt').addEventListener('click',function(e){var b=e.target.closest('button'); if(!b)return;
+    if(b.dataset.a==='bg')minimize(); else if(b.dataset.a==='x'&&L.opt.cancel){ text('取消中…'); L.opt.cancel(); }});
+  requestAnimationFrame(function(){el.classList.add('on');});
+  return el;
+}
+function start(kind,txt,opt){
+  opt=opt||{};
+  clearTimeout(L.hideT); L.hideT=null;
+  var tok=++L.tok;
+  if(L.el&&L.kind===kind){ L.opt=opt; text(txt); buttons(); return handle(tok); }      /* 同一種（例如 AI 換型號重試）就接著燒 */
+  removeAll(true);
+  L.kind=kind; L.opt=opt; L.p=0; L.target=0; L.creep=null; L.t0=Date.now(); L.min=false;
+  L.el=build(); text(txt); buttons();
+  set(opt.p0!=null?opt.p0:6); kick();
+  return handle(tok);
+}
+function buttons(){
+  if(!L.el)return; var bt=L.el.querySelector('.lz-bt');
+  var h=(L.opt.bg?'<button type="button" class="go" data-a="bg">先做別的</button>':'')+(L.opt.cancel?'<button type="button" data-a="x">取消</button>':'');
+  bt.innerHTML=h; bt.hidden=!h;
+}
+function text(t){ if(t==null)return; if(L.el){var x=L.el.querySelector('.lz-tx'); if(x)x.textContent=t;} L.lastText=t; }
+function set(p,t){ L.creep=null; L.target=Math.max(L.target,p); text(t); kick(); }
+function creep(to,ms,t){ L.creep={from:L.target,to:to,ms:ms||8000,t0:Date.now()}; text(t); kick(); }
+function done(t,cb){
+  L.creep=null; L.target=100; text(t||'完成'); kick();
+  var wait=Math.max(380,650-(Date.now()-L.t0));
+  clearTimeout(L.hideT);
+  L.hideT=setTimeout(function(){
+    if(L.min&&L.chip){ L.chip.classList.add('ok'); var ct=L.chip.querySelector('.lz-ct'); if(ct)ct.textContent='✓ '+(L.opt.doneChip||'完成了'); removeEl(); L.kind='';
+      var c=L.chip; setTimeout(function(){ if(L.chip===c){c.remove();L.chip=null;} },4500); }
+    else removeAll(false);
+    if(cb)cb();
+  },wait);
+}
+function fail(t){
+  L.creep=null; text(t||'沒有成功');
+  clearTimeout(L.hideT); L.hideT=setTimeout(function(){removeAll(false);},L.min?0:700);
+}
+function removeEl(){ if(L.el){ var e=L.el; e.classList.remove('on'); setTimeout(function(){e.remove();},RM()?0:220); L.el=null; } }
+function removeAll(now){ removeEl(); if(L.chip){L.chip.remove();L.chip=null;} if(!now)L.kind=''; L.creep=null; }
+function minimize(){
+  if(!L.el)return; L.min=true;
+  var c=document.createElement('button'); c.type='button'; c.className='v19Lchip'; c.title='點一下回到過場畫面';
+  c.innerHTML=lantern('C'+(++LID))+'<span class="lz-ct"></span>';
+  c.addEventListener('click',function(){ if(c.classList.contains('ok')){c.remove();if(L.chip===c)L.chip=null;return;} restore(); });
+  document.body.appendChild(c); L.chip=c; removeEl(); kick();
+}
+function restore(){ if(!L.chip)return; L.min=false; L.chip.remove(); L.chip=null; L.el=build(); text(L.lastText); buttons(); kick(); }
+function handle(tok){
+  var live=function(){return tok===L.tok;};
+  return {set:function(p,t){if(live())set(p,t);},creep:function(a,b,c){if(live())creep(a,b,c);},text:function(t){if(live())text(t);},
+    done:function(t,cb){if(live())done(t,cb); else if(cb)cb();},fail:function(t){if(live())fail(t);},hide:function(){if(live())removeAll(false);}};
+}
+/* AI：交辦、週報 B4 都經過 callAI（含換型號、重試），整段只開一次燈籠 */
+function wrapAI(fn,cfg,P,hooks){
+  hooks=hooks||{};
+  if(!(cfg&&cfg.keys&&String(cfg.keys[cfg.provider]||'').trim()))return fn(cfg,P,hooks);     /* 沒有 key 會馬上回錯誤，不開燈籠 */
+  var ctl=new AbortController(), outer=hooks.signal;
+  if(outer){ if(outer.aborted)ctl.abort(); else outer.addEventListener('abort',function(){ctl.abort();},{once:true}); }
+  var h=start('ai',hooks.lantern||'AI 演算中…',{bg:true,cancel:function(){ctl.abort();},chip:'AI 演算中',doneChip:'AI 完成了'});
+  h.creep(90,Math.max(12000,Math.min(40000,(hooks.timeout||60000)/3)));
+  var h2=Object.assign({},hooks,{signal:ctl.signal,
+    status:function(m,t,i){ if(hooks.status)hooks.status(m,t,i); if(i>0||t>1)h.text((i>0?'改用 '+m:'再試一次')+'…'); },
+    wait:function(ms){ if(hooks.wait)hooks.wait(ms); h.text(Math.ceil(ms/1000)+' 秒後重試…'); }});
+  return fn(cfg,P,h2).then(function(r){ h.done('完成'); if(L.min&&window.V19)window.V19.toast('✓ AI 完成了'); return r; },
+    function(e){ h.fail(e&&e.kind==='cancel'?'已取消':'AI 沒有成功'); throw e; });
+}
+
+/* ---------- 專案視窗：關閉、Esc、鎖住背景捲動、第一次提示 ---------- */
+var OTHER='#dgMask,.v9-back,.v19-back,.pdlg-back,.v16-back,.v16-back3,#v18Ask,#weMask,#gdDlg,#pastDlg,.m-back,.v19L';
+function popOpen(){ return !!document.querySelector('.v19-pjpop'); }
+function otherOpen(){ return [].some.call(document.querySelectorAll(OTHER),function(el){ var cs=getComputedStyle(el); return cs.display!=='none'&&cs.visibility!=='hidden'; }); }
+function triHint(){
+  var seen=false; try{seen=localStorage.getItem('v19.tri')==='1';}catch(e){}
+  document.querySelectorAll('.v19-pjpop .v19-tri,.m-pop .v19-tri').forEach(function(x){x.hidden=seen;});
+}
+function popSync(){ document.documentElement.classList.toggle('v19-pjopen',popOpen()); triHint(); }
+new MutationObserver(function(){ clearTimeout(popSync.t); popSync.t=setTimeout(popSync,0); }).observe(document.documentElement,{childList:true,subtree:true});
+document.addEventListener('click',function(e){
+  var t=e.target;
+  if(t.closest&&t.closest('[data-trix]')){ try{localStorage.setItem('v19.tri','1');}catch(x){} triHint(); return; }
+  if(t.classList&&t.classList.contains('v19-pjpop')){ if(window.V19PJ)window.V19PJ.close(); return; }
+  if(t.closest&&t.closest('[data-pjclose]')){ if(window.V19PJ)window.V19PJ.close(); return; }
+},true);
+document.addEventListener('keydown',function(e){
+  if(e.key!=='Escape'||!popOpen())return;
+  if(otherOpen())return;             /* 上面還有別的視窗：先關那個 */
+  e.preventDefault(); e.stopPropagation(); if(window.V19PJ)window.V19PJ.close();
+},true);
+
+/* ---------- 對子任務連點三下：到甘特圖、捲到那一條並閃一下、打開編輯 ---------- */
+var TAP={el:null,n:0,t:0};
+document.addEventListener('click',function(e){
+  var row=e.target.closest&&e.target.closest('.v19-pjpop .v17-tl li[data-v19ti],.m-pop .m-sub[data-v19ti]');
+  if(!row||e.target.closest('button,a,input,select,textarea')){TAP.el=null;TAP.n=0;return;}
+  var now=Date.now();
+  if(TAP.el===row.dataset.v19ti&&now-TAP.t<650)TAP.n++; else TAP.n=1;
+  TAP.el=row.dataset.v19ti; TAP.t=now;
+  if(TAP.n>=3){ TAP.n=0; TAP.el=null; try{ var s=window.getSelection&&window.getSelection(); if(s)s.removeAllRanges(); }catch(x){} jumpGantt(+row.dataset.v19ti); }
+},true);
+function jumpGantt(ti){
+  var all=(typeof FULL!=='undefined'&&FULL&&FULL.t)||[], t=all[ti]; if(!t)return;
+  try{localStorage.setItem('v19.tri','1');}catch(x){}
+  if(document.body.classList.contains('v19-m')&&window.V19M&&window.V19M.openTask){ window.V19M.openTask(ti); return; }
+  if(window.V19PJ)window.V19PJ.close();
+  var tab=document.querySelector('#dashTabs [data-v="gantt"]'); if(tab&&!tab.classList.contains('on'))tab.click();
+  setTimeout(function(){
+    var bar=findBar(t);
+    if(!bar){ openProj(t.p); bar=findBar(t); }
+    if(bar){ try{bar.scrollIntoView({block:'center',inline:'center',behavior:RM()?'auto':'smooth'});}catch(x){}
+      bar.classList.add('v19-flash'); setTimeout(function(){bar.classList.remove('v19-flash');},1700);
+      var r=bar.closest('.row'); if(r){r.classList.add('v19-row-flash'); setTimeout(function(){r.classList.remove('v19-row-flash');},1600);} }
+    setTimeout(function(){ if(window.openEdit)window.openEdit(t); else if(window.__WE_TEST__&&window.__WE_TEST__.openModal)window.__WE_TEST__.openModal(t); }, bar?700:80);
+  },160);
+}
+function findBar(t){
+  var c=document.getElementById('content'); if(!c)return null;
+  var bs=c.querySelectorAll('.bar'); for(var i=0;i<bs.length;i++){ if(bs[i].__task===t&&bs[i].offsetParent)return bs[i]; }
+  return null;
+}
+function openProj(p){
+  var c=document.getElementById('content'); if(!c)return;
+  c.querySelectorAll('.row.proj').forEach(function(row){
+    var nm=row.querySelector('.pname'); if(!nm||(nm.getAttribute('title')||nm.textContent)!==p)return;
+    var w=c.querySelector('.subwrap[data-for="'+row.dataset.pi+'"]');
+    if(w&&w.style.display==='none'){ var ch=row.querySelector('.chev'); if(ch)ch.click(); else w.style.display='block'; }
+  });
+}
+window.V19jump=jumpGantt;
+
+window.V19L={start:start,wrapAI:wrapAI,svg:lantern,paint:paintLantern,_state:function(){return {kind:L.kind,p:L.p,target:L.target,min:L.min,on:!!L.el,chip:!!L.chip,text:L.lastText};}};
 })();
 </script>
 
