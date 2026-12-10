@@ -49,7 +49,7 @@ function setup() {
       }
     }
   }
-  ScriptApp.getProjectTriggers();   // 讓「排程」權限在授權時一起給（通知信 10 分鐘合併用）
+  installDigest_();   // 每天早上 8 點寄「今日待辦＋已逾期」給擁有者（也讓「排程」權限在授權時一起給）
   return '設定完成';
 }
 function sheet_(name, header) {
@@ -433,4 +433,69 @@ function markStage_(status) {
   var rg = st.getRange(2, 10, st.getLastRow() - 1, 1), v = rg.getValues(), hit = false;
   for (var i = 0; i < v.length; i++) if (v[i][0] === '未儲存') { v[i][0] = status; hit = true; }
   if (hit) rg.setValues(v);
+}
+
+/* ======================= 每天早上 8 點：今日待辦＋已逾期（只寄給擁有者） ======================= */
+function installDigest_() {
+  ScriptApp.getProjectTriggers().forEach(function (tr) { if (tr.getHandlerFunction() === 'dailyDigest') ScriptApp.deleteTrigger(tr); });
+  ScriptApp.newTrigger('dailyDigest').timeBased().everyDays(1).atHour(8).nearMinute(0).inTimezone('Asia/Taipei').create();
+}
+function dailyDigest() {
+  var to = ownerEmail_(); if (!to) return;
+  var ss = SpreadsheetApp.getActive(), tz = ss.getSpreadsheetTimeZone(), sh = ss.getSheetByName('任務主表'); if (!sh) return;
+  var v = sh.getDataRange().getValues(), hr = -1, col = {};
+  for (var r = 0; r < Math.min(12, v.length) && hr < 0; r++) {
+    var names = v[r].map(function (x) { return String(x).replace(/\s/g, ''); });
+    if (names.indexOf('專案') >= 0 && names.indexOf('子任務名稱') >= 0) { hr = r; names.forEach(function (n, i) { if (n && col[n] == null) col[n] = i; }); }
+  }
+  if (hr < 0) return;
+  var today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  var d = function (x) { return x instanceof Date ? Utilities.formatDate(x, tz, 'yyyy-MM-dd') : (String(x || '').match(/^\d{4}-\d{2}-\d{2}/) ? String(x).slice(0, 10) : ''); };
+  var num = function (x) { var n = parseFloat(x); return isNaN(n) ? 0 : n; };
+  var rows = [];
+  for (var i = hr + 1; i < v.length; i++) {
+    var R = v[i], nm = String(R[col['子任務名稱']] || '').trim(); if (!nm || nm.indexOf('【略過】') === 0) continue;
+    if (+R[col['循環步驟']] === 99) continue;
+    rows.push({ cat: String(R[col['類別']] || ''), p: String(R[col['專案']] || ''), stp: +R[col['循環步驟']] || 0, n: nm, o: String(R[col['負責人']] || ''),
+      s: d(R[col['開始日']]), e: d(R[col['預計完成日']]), g: num(R[col['進度%']]), pause: String(R[col['暫停']] || '') === '是', wait: String(R[col['卡關對象']] || '').trim() });
+  }
+  // 狀態：照〈任務主表〉狀態欄的公式，用今天的日期重算（避免試算表還沒重新計算 TODAY）
+  rows.forEach(function (t) {
+    if (t.pause) t.st = '暫停';
+    else if (t.g >= 100) t.st = '已完成';
+    else if (t.wait) t.st = '等待中';
+    else if (t.g === 0 && rows.some(function (x) { return x.cat === t.cat && x.p === t.p && x.stp < t.stp && x.g < 100; })) t.st = '等待中';
+    else if (t.e && today > t.e) t.st = '逾期';
+    else t.st = t.g > 0 ? '進行中' : '未開始';
+  });
+  var over = rows.filter(function (t) { return t.st === '逾期'; }).sort(function (a, b) { return a.e < b.e ? -1 : 1; });
+  var due = rows.filter(function (t) { return t.e === today && t.st !== '已完成' && t.st !== '暫停' && t.st !== '逾期'; });
+  var on = rows.filter(function (t) { return t.s && t.e && t.s <= today && today < t.e && (t.st === '進行中' || t.st === '未開始' || t.st === '等待中'); })
+    .sort(function (a, b) { return a.e < b.e ? -1 : 1; });
+  var wd = '日一二三四五六'.charAt(+Utilities.formatDate(new Date(), tz, 'u') % 7);
+  var md = function (s) { return s ? (+s.slice(5, 7)) + '/' + (+s.slice(8, 10)) : ''; };
+  var nmP = function (p) { return String(p).replace(/（[^（）]*\d{4}-\d{2}-\d{2}[^（）]*）\s*$/, ''); };
+  var dd = function (a, b) { return Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 864e5); };
+  var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var COL = { '逾期': '#B43E32', '進行中': '#487F80', '等待中': '#776395', '未開始': '#898985' };
+  var item = function (t, extra) {
+    return '<tr><td style="padding:7px 0;border-bottom:1px solid #EFE7DB;vertical-align:top"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + (COL[t.st] || '#898985') + ';margin-right:8px"></span></td>'
+      + '<td style="padding:7px 0;border-bottom:1px solid #EFE7DB"><b style="font-size:14px">' + esc(t.n) + '</b><br><span style="font-size:12px;color:#726963">' + esc(nmP(t.p)) + (t.o ? '・' + esc(t.o) : '') + (t.wait ? '・等 ' + esc(t.wait) : '') + '</span></td>'
+      + '<td style="padding:7px 0 7px 10px;border-bottom:1px solid #EFE7DB;white-space:nowrap;text-align:right;font-size:12.5px;color:' + (COL[t.st] || '#393130') + '">' + extra + '</td></tr>';
+  };
+  var sec = function (title, list, fx) {
+    if (!list.length) return '';
+    return '<h3 style="margin:22px 0 4px;font-size:15px;color:#393130">' + title + '（' + list.length + '）</h3><table style="width:100%;border-collapse:collapse">' + list.map(function (t) { return item(t, fx(t)); }).join('') + '</table>';
+  };
+  var html = '<div style="font-family:-apple-system,\'Noto Sans TC\',\'Microsoft JhengHei\',sans-serif;max-width:620px;color:#393130;line-height:1.5">'
+    + '<div style="font-size:13px;color:#726963">' + md(today) + '（' + wd + '）早安</div>'
+    + '<h2 style="margin:2px 0 0;font-size:20px;color:#85372F">今日待辦 ' + (due.length + on.length) + '　已逾期 ' + over.length + '</h2>'
+    + sec('已逾期', over, function (t) { return '預計 ' + md(t.e) + '<br>逾期 ' + dd(t.e, today) + ' 天'; })
+    + sec('今天到期', due, function (t) { return t.st + (t.g ? ' ' + Math.round(t.g) + '%' : ''); })
+    + sec('進行中（今天在期間內）', on, function (t) { return md(t.s) + ' – ' + md(t.e) + '<br>' + t.st + (t.g ? ' ' + Math.round(t.g) + '%' : ''); })
+    + (!over.length && !due.length && !on.length ? '<p style="margin-top:18px">今天沒有到期或進行中的任務，也沒有逾期。</p>' : '')
+    + '<p style="margin-top:24px"><a href="' + CFG.SITE + '" style="display:inline-block;background:#9C443A;color:#fff;text-decoration:none;padding:10px 20px;border-radius:22px;font-weight:700">打開工作管理系統</a></p>'
+    + '<p style="font-size:11.5px;color:#A89F94">這封信每天早上 8 點左右自動寄出，只寄給你。依〈任務主表〉最後儲存的內容整理。</p></div>';
+  MailApp.sendEmail({ to: to, subject: '【工作管理系統】' + md(today) + '（' + wd + '）今日待辦 ' + (due.length + on.length) + '・已逾期 ' + over.length,
+    htmlBody: html, body: '今日待辦 ' + (due.length + on.length) + '，已逾期 ' + over.length + '。打開：' + CFG.SITE });
 }
