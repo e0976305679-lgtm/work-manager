@@ -258,7 +258,7 @@ var API = {
       var body = Utilities.formatDate(now, tz, 'MMdd') + '檢視模式備註\n' + text;
       var name = who.name || who.gname || who.email.split('@')[0];
       appendNote_([newId_(), now, who.email, name, clip_(req.p), clip_(req.step), clip_(req.sub), body, '', '', 'Y']);
-      queueMail_({ email: who.email, name: name, p: String(req.p || ''), sub: String(req.sub || ''), text: text, at: Utilities.formatDate(now, tz, 'MM/dd HH:mm') });
+      queueMail_({ email: who.email, name: name, p: String(req.p || ''), step: String(req.step || ''), sub: String(req.sub || ''), text: text, at: Utilities.formatDate(now, tz, 'MM/dd HH:mm') });
     } finally { lock.releaseLock(); }
     return { ok: true, notes: notesFor_(who) };
   },
@@ -367,10 +367,7 @@ function flushMail() {
   var by = {};
   q.forEach(function (x) { (by[x.email] = by[x.email] || []).push(x); });
   Object.keys(by).forEach(function (k) {
-    var list = by[k], name = list[0].name;
-    var lines = list.map(function (x) { return '・' + x.at + '　' + x.p + (x.sub ? '／' + x.sub : '') + '\n　' + x.text.replace(/\n/g, '\n　'); });
-    MailApp.sendEmail({ to: to, subject: '【工作管理系統】' + name + ' 留了 ' + list.length + ' 則意見',
-      body: name + ' 在檢視模式留了 ' + list.length + ' 則意見：\n\n' + lines.join('\n\n') + '\n\n打開工作管理系統回覆：' + CFG.SITE + '\n\n（這封信只寄給你，主管們不會收到。）' });
+    sendNoteMail_(to, by[k], false);
   });
 }
 
@@ -477,25 +474,107 @@ function dailyDigest() {
   var nmP = function (p) { return String(p).replace(/（[^（）]*\d{4}-\d{2}-\d{2}[^（）]*）\s*$/, ''); };
   var dd = function (a, b) { return Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 864e5); };
   var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var me = ownerName_();
   var COL = { '逾期': '#B43E32', '進行中': '#487F80', '等待中': '#776395', '未開始': '#898985' };
-  var item = function (t, extra) {
-    return '<tr><td style="padding:7px 0;border-bottom:1px solid #EFE7DB;vertical-align:top"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + (COL[t.st] || '#898985') + ';margin-right:8px"></span></td>'
-      + '<td style="padding:7px 0;border-bottom:1px solid #EFE7DB"><b style="font-size:14px">' + esc(t.n) + '</b><br><span style="font-size:12px;color:#726963">' + esc(nmP(t.p)) + (t.o ? '・' + esc(t.o) : '') + (t.wait ? '・等 ' + esc(t.wait) : '') + '</span></td>'
-      + '<td style="padding:7px 0 7px 10px;border-bottom:1px solid #EFE7DB;white-space:nowrap;text-align:right;font-size:12.5px;color:' + (COL[t.st] || '#393130') + '">' + extra + '</td></tr>';
+  var BG = { '逾期': '#F7E1DE', '進行中': '#DFEDEC', '等待中': '#EAE6F2', '未開始': '#EEEBE5' };
+  var item = function (t, right) {
+    return '<tr><td width="18" valign="top" style="padding:12px 0 11px;border-bottom:1px solid #F0E8DC;"><div style="width:9px;height:9px;border-radius:5px;background:' + (COL[t.st] || '#898985') + ';margin-top:6px;"></div></td>'
+      + '<td valign="top" style="padding:10px 8px 10px 0;border-bottom:1px solid #F0E8DC;"><div style="font-size:14.5px;font-weight:700;color:#393130;line-height:1.45;">' + esc(t.n) + '</div>'
+      + '<div style="font-size:12px;color:#8C8078;margin-top:2px;line-height:1.5;">' + esc(nmP(t.p)) + (t.o && t.o !== me ? '・' + esc(t.o) : '') + (t.wait ? '・等 ' + esc(t.wait) : '') + '</div></td>'
+      + '<td valign="top" align="right" style="padding:11px 0 10px;border-bottom:1px solid #F0E8DC;white-space:nowrap;font-size:12.5px;line-height:1.5;color:' + (COL[t.st] || '#393130') + ';">' + right + '</td></tr>';
   };
-  var sec = function (title, list, fx) {
+  var sec = function (title, color, list, fx) {
     if (!list.length) return '';
-    return '<h3 style="margin:22px 0 4px;font-size:15px;color:#393130">' + title + '（' + list.length + '）</h3><table style="width:100%;border-collapse:collapse">' + list.map(function (t) { return item(t, fx(t)); }).join('') + '</table>';
+    return '<div style="margin-top:22px;font-size:13px;font-weight:700;letter-spacing:1px;color:' + color + ';">' + title + '&nbsp;&nbsp;<span style="font-weight:400;color:#8C8078;">' + list.length + ' 項</span></div>'
+      + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:4px;">' + list.map(function (t) { return item(t, fx(t)); }).join('') + '</table>';
   };
-  var html = '<div style="font-family:-apple-system,\'Noto Sans TC\',\'Microsoft JhengHei\',sans-serif;max-width:620px;color:#393130;line-height:1.5">'
-    + '<div style="font-size:13px;color:#726963">' + md(today) + '（' + wd + '）早安</div>'
-    + '<h2 style="margin:2px 0 0;font-size:20px;color:#85372F">今日待辦 ' + (due.length + on.length) + '　已逾期 ' + over.length + '</h2>'
-    + sec('已逾期', over, function (t) { return '預計 ' + md(t.e) + '<br>逾期 ' + dd(t.e, today) + ' 天'; })
-    + sec('今天到期', due, function (t) { return t.st + (t.g ? ' ' + Math.round(t.g) + '%' : ''); })
-    + sec('進行中（今天在期間內）', on, function (t) { return md(t.s) + ' – ' + md(t.e) + '<br>' + t.st + (t.g ? ' ' + Math.round(t.g) + '%' : ''); })
-    + (!over.length && !due.length && !on.length ? '<p style="margin-top:18px">今天沒有到期或進行中的任務，也沒有逾期。</p>' : '')
-    + '<p style="margin-top:24px"><a href="' + CFG.SITE + '" style="display:inline-block;background:#9C443A;color:#fff;text-decoration:none;padding:10px 20px;border-radius:22px;font-weight:700">打開工作管理系統</a></p>'
-    + '<p style="font-size:11.5px;color:#A89F94">這封信每天早上 8 點左右自動寄出，只寄給你。依〈任務主表〉最後儲存的內容整理。</p></div>';
+  var pill = function (t) { return '<span style="display:inline-block;font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:10px;background:' + (BG[t.st] || '#EEEBE5') + ';color:' + (COL[t.st] || '#393130') + ';">' + t.st + (t.g ? ' ' + Math.round(t.g) + '%' : '') + '</span>'; };
+  var stat = function (n, label, color, bg) {
+    return '<td width="33%" style="padding:0 4px;"><div style="background:' + bg + ';border-radius:16px;padding:12px 0 10px;text-align:center;">'
+      + '<div style="font-size:26px;font-weight:700;color:' + color + ';line-height:1.1;">' + n + '</div><div style="font-size:12px;color:#726963;margin-top:3px;">' + label + '</div></div></td>';
+  };
+  var body = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:14px;"><tr>'
+      + stat(over.length, '已逾期', '#B43E32', '#FBECEA') + stat(due.length, '今天到期', '#85372F', '#F4EEE4') + stat(on.length, '進行中', '#487F80', '#E7F1F0') + '</tr></table>'
+    + sec('已逾期', '#B43E32', over, function (t) { return '<b>逾期 ' + dd(t.e, today) + ' 天</b><br><span style="color:#8C8078;">預計 ' + md(t.e) + '</span>'; })
+    + sec('今天到期', '#85372F', due, function (t) { return pill(t); })
+    + sec('進行中（今天在期間內）', '#487F80', on, function (t) { return pill(t) + '<br><span style="color:#8C8078;">' + md(t.s) + ' – ' + md(t.e) + '</span>'; })
+    + (!over.length && !due.length && !on.length ? '<div style="margin-top:22px;font-size:15px;line-height:1.7;">今天沒有到期或進行中的任務，也沒有逾期。好好休息 ☕</div>' : '');
+  var html = mailFrame_({
+    pre: '已逾期 ' + over.length + '・今天到期 ' + due.length + '・進行中 ' + on.length,
+    head: mailHead_(md(today) + '（' + wd + '）早安', '今日待辦 ' + (due.length + on.length) + '<span style="color:#C9BBAE;font-weight:400;">　|　</span>已逾期 ' + over.length, '依〈任務主表〉最後儲存的內容整理', ''),
+    body: body,
+    cta: { url: CFG.SITE, text: '打開工作管理系統' },
+    foot: '這封信每天早上 8 點左右自動寄出，只寄給你。<br>沒按「儲存」的改動不會出現在信裡。'
+  });
   MailApp.sendEmail({ to: to, subject: '【工作管理系統】' + md(today) + '（' + wd + '）今日待辦 ' + (due.length + on.length) + '・已逾期 ' + over.length,
-    htmlBody: html, body: '今日待辦 ' + (due.length + on.length) + '，已逾期 ' + over.length + '。打開：' + CFG.SITE });
+    htmlBody: html, body: '今日待辦 ' + (due.length + on.length) + '，已逾期 ' + over.length + '。打開：' + CFG.SITE, name: '工作管理系統' });
+}
+
+/* ======================= 信件外框（主管意見通知、每日信共用） ======================= */
+function mailEsc_(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+function mailFrame_(o) {
+  var F = "font-family:-apple-system,BlinkMacSystemFont,'Noto Sans TC','PingFang TC','Microsoft JhengHei',Helvetica,Arial,sans-serif;";
+  return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>'
+    + '<body style="margin:0;padding:0;background:#F6F0E6;">'
+    + '<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;font-size:1px;line-height:1px;">' + mailEsc_(o.pre || '') + '</div>'
+    + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F6F0E6;"><tr><td align="center" style="padding:28px 12px 32px;">'
+    + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;' + F + 'color:#393130;">'
+    + '<tr><td style="padding:0 8px 12px;font-size:12px;letter-spacing:4px;color:#B08A55;">&#10022;&nbsp;工作管理系統</td></tr>'
+    + '<tr><td style="background:#FFFDF8;border:1px solid #EADFCF;border-radius:22px;padding:26px 24px 28px;">'
+    + o.head
+    + '<div style="height:1px;line-height:1px;background:#EFE7DB;margin:20px 0 4px;">&nbsp;</div>'
+    + o.body
+    + (o.cta ? '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:26px;"><tr><td style="background:#9C443A;border-radius:24px;">'
+      + '<a href="' + o.cta.url + '" style="display:inline-block;padding:13px 28px;color:#FFFFFF;text-decoration:none;font-size:15px;font-weight:700;letter-spacing:1px;' + F + '">' + o.cta.text + '&nbsp;&rsaquo;</a></td></tr></table>' : '')
+    + '</td></tr>'
+    + '<tr><td style="padding:16px 10px 0;font-size:11.5px;line-height:1.8;color:#A89F94;">' + o.foot + '</td></tr>'
+    + '</table></td></tr></table></body></html>';
+}
+function mailHead_(kicker, title, sub, badge) {
+  return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
+    + (badge ? '<td width="52" valign="top" style="padding-right:14px;"><div style="width:48px;height:48px;border-radius:24px;background:#F7E8E2;color:#9C443A;font-size:21px;font-weight:700;line-height:48px;text-align:center;">' + mailEsc_(badge) + '</div></td>' : '')
+    + '<td valign="top"><div style="font-size:12.5px;letter-spacing:2px;color:#8C8078;">' + kicker + '</div>'
+    + '<div style="font-size:22px;font-weight:700;color:#85372F;line-height:1.35;margin-top:3px;">' + title + '</div>'
+    + (sub ? '<div style="font-size:13px;color:#726963;margin-top:5px;line-height:1.6;">' + sub + '</div>' : '')
+    + '</td></tr></table>';
+}
+function sendNoteMail_(to, list, sample) {
+  var name = list[0].name, n = list.length;
+  var cards = list.map(function (x) {
+    var where = [x.step, x.sub].filter(function (s) { return s; }).join('／');
+    return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:14px;"><tr>'
+      + '<td style="background:#F8EFE2;border-left:4px solid #D9822B;border-radius:14px;padding:13px 16px 14px;">'
+      + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
+      + '<td style="font-size:14.5px;font-weight:700;color:#393130;line-height:1.45;">' + mailEsc_(String(x.p || '（沒有指定專案）').replace(/（[^（）]*\d{4}-\d{2}-\d{2}[^（）]*）\s*$/, '')) + '</td>'
+      + '<td align="right" valign="top" style="font-size:12px;color:#8A6A3A;white-space:nowrap;padding-left:10px;">' + mailEsc_(x.at) + '</td></tr></table>'
+      + (where ? '<div style="font-size:12px;color:#8A6A3A;margin-top:2px;">' + mailEsc_(where) + '</div>' : '')
+      + '<div style="font-size:15px;line-height:1.75;color:#393130;margin-top:9px;">' + mailEsc_(x.text).replace(/\n/g, '<br>') + '</div>'
+      + '</td></tr></table>';
+  }).join('');
+  var t0 = list[0].at, t1 = list[list.length - 1].at;
+  var html = mailFrame_({
+    pre: name + '：' + String(list[0].text).replace(/\s+/g, ' ').slice(0, 80),
+    head: mailHead_((sample ? '範例・' : '') + '主管意見', mailEsc_(name) + ' 留了 ' + n + ' 則意見',
+      mailEsc_(t0 === t1 ? t0 : t0 + ' – ' + t1.slice(-5)) + '・只有你收到這封信', String(name).charAt(0)),
+    body: cards,
+    cta: { url: CFG.SITE, text: '打開工作管理系統回覆' },
+    foot: '在系統裡按【回覆】，只有這位主管看得到；也可以按【轉成回報】放進工作回報。<br>主管們看不到這封信，也看不到彼此的意見。同一位主管 10 分鐘內的意見會合併成一封。'
+  });
+  var plain = name + ' 留了 ' + n + ' 則意見：\n\n' + list.map(function (x) { return '・' + x.at + '　' + x.p + (x.sub ? '／' + x.sub : '') + '\n　' + String(x.text).replace(/\n/g, '\n　'); }).join('\n\n') + '\n\n打開工作管理系統回覆：' + CFG.SITE;
+  MailApp.sendEmail({ to: to, subject: (sample ? '（範例）' : '') + '【工作管理系統】' + name + ' 留了 ' + n + ' 則意見', htmlBody: html, body: plain, name: '工作管理系統' });
+}
+/* 手動執行：用〈主管意見〉最近的意見寄一封範例給擁有者，看信件長相 */
+function previewNoteMail() {
+  var to = ownerEmail_(); if (!to) return;
+  var sh = SpreadsheetApp.getActive().getSheetByName(CFG.NOTES); if (!sh || sh.getLastRow() < 2) return;
+  var tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone();
+  var rows = sh.getRange(2, 1, sh.getLastRow() - 1, 11).getValues().filter(function (r) { return r[0] && String(r[8]) === ''; });
+  if (!rows.length) return;
+  var who = String(rows[rows.length - 1][2]).toLowerCase();
+  var mine = rows.filter(function (r) { return String(r[2]).toLowerCase() === who; }).slice(-3);
+  sendNoteMail_(to, mine.map(function (r) {
+    var L = String(r[7]).split('\n'), text = /^\d{4}檢視模式備註$/.test((L[0] || '').trim()) ? L.slice(1).join('\n') : String(r[7]);
+    return { name: String(r[3]), p: String(r[4]), step: String(r[5]), sub: String(r[6]), text: text,
+      at: r[1] instanceof Date ? Utilities.formatDate(r[1], tz, 'MM/dd HH:mm') : String(r[1]) };
+  }), true);
 }
