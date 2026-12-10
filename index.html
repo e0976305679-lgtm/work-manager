@@ -5104,9 +5104,21 @@ function aiCfg(){
   var c=lsGet(AIK,null)||{};
   c.provider=c.provider||'gemini'; c.keys=c.keys||{}; c.models=c.models||{}; c.base=c.base||PROVIDERS.openai.base;
   Object.keys(PROVIDERS).forEach(function(k){if(!c.models[k])c.models[k]=PROVIDERS[k].model;});
+  if(window.V19AI&&window.V19AI.on()){   /* v19：雲端模式，key 只在 Apps Script */
+    var A=window.V19AI.state()||{}, sc=A.cfg||{};
+    c.cloud=true; c.localKeys=c.keys; c.keys={};
+    Object.keys(A.keys||{}).forEach(function(k){c.keys[k]=A.keys[k];});
+    if(sc.provider&&PROVIDERS[sc.provider])c.provider=sc.provider;
+    if(sc.models)Object.keys(sc.models).forEach(function(k){if(PROVIDERS[k]&&sc.models[k])c.models[k]=sc.models[k];});
+    if(sc.base)c.base=sc.base;
+  }
   return c;
 }
-function saveCfg(c){lsSet(AIK,c);}
+function saveCfg(c){
+  if(c.cloud){ var x={provider:c.provider,models:c.models,base:c.base,keys:(lsGet(AIK,null)||{}).keys||{}}; lsSet(AIK,x);
+    if(window.V19AI)window.V19AI.push({provider:c.provider,models:c.models,base:c.base}); return; }
+  lsSet(AIK,c);
+}
 
 /* 遮罩：信箱、身分證、手機／市話、卡號、保單號碼之類的長編號；8 位數的日期（20261130）保留 */
 function isYmd8(s){if(!/^\d{8}$/.test(s))return false;var y=+s.slice(0,4),m=+s.slice(4,6),d=+s.slice(6,8);return y>=2000&&y<=2100&&m>=1&&m<=12&&d>=1&&d<=31;}
@@ -5247,10 +5259,20 @@ function aiOnce(cfg,pv,model,P,signal,opt){
   opt=opt||{};
   var key=(cfg.keys[pv]||'').trim();
   var ctl=new AbortController(), timedOut=false;
-  var tm=setTimeout(function(){timedOut=true;ctl.abort();},opt.timeout||AI_TIMEOUT);
+  var tm=setTimeout(function(){timedOut=true;ctl.abort();},(opt.timeout||AI_TIMEOUT)+(cfg.cloud?15000:0));
   var onAbort=function(){ctl.abort();}; if(signal){ if(signal.aborted)ctl.abort(); else signal.addEventListener('abort',onAbort,{once:true}); }
   var req;
-  if(pv==='gemini'){
+  if(cfg.cloud){
+    req=window.V19AI.call({pv:pv,model:model,sys:P.sys,user:P.user,json:opt.json!==false,think:opt.noThink?null:gemThinking(model),base:cfg.base},ctl.signal)
+      .then(function(r){
+        if(r&&r.ok)return r.text;
+        if(r&&r.err==='ai_http')throw aiErr('http',r.status,r.msg);
+        if(r&&r.err==='ai_nokey')throw aiErr('nokey',0,'雲端還沒有設定 '+PROVIDERS[pv].label+' 的 API key。');
+        if(r&&r.err==='ai_empty')throw aiErr('empty',0,r.msg||'AI 沒有回傳內容');
+        if(r&&r.err==='ai_net')throw aiErr('network',0,r.msg||'雲端連不到 AI 服務');
+        throw aiErr('network',0,(window.V19&&r)?window.V19.errText(r):'雲端沒有回應');
+      });
+  }else if(pv==='gemini'){
     var gc={temperature:0.2}; if(opt.json!==false)gc.responseMimeType='application/json';
     var th=opt.noThink?null:gemThinking(model); if(th)gc.thinkingConfig=th;
     req=fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{method:'POST',signal:ctl.signal,
@@ -5335,6 +5357,8 @@ function callAI(cfg,P,hooks){
 /* 🔌 測試連線：查 key、列出可用型號、送一句話測速度 */
 function testAI(cfg,signal){
   var pv=cfg.provider, key=(cfg.keys[pv]||'').trim(), model=(cfg.models[pv]||PROVIDERS[pv].model).trim(), out=[];
+  if(cfg.cloud){ if(!key)return Promise.resolve(['✕ 雲端還沒有 API key。請貼上 key，按「存到雲端」。']);
+    return window.V19AI.test({pv:pv,model:model,base:cfg.base,think:gemThinking(model)}); }
   if(!key)return Promise.resolve(['✕ 還沒有填 API key。']);
   var pre=Promise.resolve();
   if(pv==='gemini'){
@@ -5502,12 +5526,12 @@ function openAI(){
   var back=modal('<div class="v9-h v16-aih"><span class="v16-ait">交辦轉任務（AI）</span><button type="button" class="v16-aiset" id="v16AiSetBtn">AI 設定</button></div>'
     +'<nav class="v16-astep" aria-label="交辦步驟"><button type="button" class="v16-sb" data-v16s="1">① 貼上交辦<small>會議筆記、口頭交辦</small></button><button type="button" class="v16-sb" data-v16s="2">② 確認送出內容<small>遮罩後再看一次</small></button><button type="button" class="v16-sb" data-v16s="3">③ 挑流程・排入<small>每組選一張推薦卡</small></button></nav>'
     +'<div class="v9-b">'
-    +'<details class="v9-sec" id="v9AiSet" open><summary>AI 設定（API key 只存在這台電腦的瀏覽器，不會寫進 HTML 或 Excel）</summary>'
+    +'<details class="v9-sec" id="v9AiSet" open><summary>'+(cfg.cloud?'AI 設定（API key 存在雲端的 Apps Script，手機和電腦共用；不會傳回瀏覽器，也不寫進試算表）':'AI 設定（API key 只存在這台電腦的瀏覽器，不會寫進 HTML 或 Excel）')+'</summary>'
     +'<div class="v9-row"><label>服務</label><select id="v9Pv">'+Object.keys(PROVIDERS).map(function(k){return '<option value="'+k+'"'+(k===cfg.provider?' selected':'')+'>'+esc(PROVIDERS[k].label)+'</option>';}).join('')+'</select></div>'
     +'<div class="v9-row" id="v9PresetRow"><label>快速套用</label>'+PRESETS.map(function(p){return '<button type="button" data-preset="'+p.id+'">'+esc(p.label)+'</button>';}).join('')+'</div>'
     +'<div class="v9-row" id="v9BaseRow"><label>Base URL</label><input type="text" id="v9Base" style="flex:1;min-width:260px"></div>'
     +'<div class="v9-row"><label>模型</label><input type="text" id="v9Model" style="flex:1;min-width:220px"></div>'
-    +'<div class="v9-row"><label>API key</label><input type="password" id="v9Key" style="flex:1;min-width:260px" autocomplete="off"><button type="button" id="v9KeyShow">顯示</button><button type="button" id="v9KeyDel">清除這台電腦的 key</button></div>'
+    +'<div class="v9-row"><label>API key</label><input type="password" id="v9Key" style="flex:1;min-width:260px" autocomplete="off"><button type="button" id="v9KeyShow">顯示</button><button type="button" id="v9KeyDel">'+(cfg.cloud?'從雲端移除':'清除這台電腦的 key')+'</button>'+(cfg.cloud?'<button type="button" id="v9KeyCloud">存到雲端</button>':'')+'</div>'+(cfg.cloud?'<div class="v9-muted" id="v9KeyMig" style="display:none"></div>':'')
     +'<div class="v9-muted" id="v9KeyHelp"></div>'
     +'<div class="v9-row"><button type="button" id="v9Test">🔌 測試連線</button><span class="v9-muted">檢查 key、網路和模型，不會送出交辦內容</span></div>'
     +'<pre id="v9TestOut" class="v9-test" style="display:none"></pre>'
@@ -5578,17 +5602,29 @@ function openAI(){
   setStep(1);
 
   function fillCfg(){
-    var pv=$('v9Pv').value; $('v9Model').value=cfg.models[pv]||PROVIDERS[pv].model; $('v9Key').value=cfg.keys[pv]||'';
+    var pv=$('v9Pv').value; $('v9Model').value=cfg.models[pv]||PROVIDERS[pv].model; $('v9Key').value=cfg.cloud?'':(cfg.keys[pv]||'');
+    if(cfg.cloud){ $('v9Key').placeholder=cfg.keys[pv]?('已存在雲端（'+cfg.keys[pv]+'）・要換 key 才貼新的'):'貼上 API key，再按「存到雲端」';
+      var mg=$('v9KeyMig'), lk=String((cfg.localKeys||{})[pv]||'').trim();
+      if(mg){ if(lk&&!cfg.keys[pv]){ mg.style.display=''; mg.innerHTML='這台電腦原本存有一組 key（…'+esc(lk.slice(-4))+'）。 <button type="button" id="v9KeyMove">移到雲端</button>';
+          $('v9KeyMove').onclick=function(){ this.disabled=true; window.V19AI.setKey(pv,lk).then(function(st){ cfg.keys[pv]=(st.keys||{})[pv]||''; window.V19AI.dropLocal(pv); cfg.localKeys[pv]=''; fillCfg(); try{v16SetLbl();}catch(e){} }).catch(function(e){alert('沒有存到雲端：'+(e.message||e));}); }; }
+        else mg.style.display='none'; } }
     $('v9Base').value=cfg.base||PROVIDERS.openai.base; $('v9BaseRow').style.display=pv==='openai'?'':'none'; $('v9PresetRow').style.display=pv==='openai'?'':'none';
     $('v9KeyHelp').textContent='取得 key：'+PROVIDERS[pv].keyHelp+(pv==='gemini'?'。模型可填 gemini-flash-latest（自動用最新的 Flash），或 AI Studio 列出的其他型號。':'');
   }
-  function readCfg(){var pv=$('v9Pv').value;cfg.provider=pv;cfg.models[pv]=$('v9Model').value.trim()||PROVIDERS[pv].model;cfg.keys[pv]=$('v9Key').value.trim();if(pv==='openai')cfg.base=$('v9Base').value.trim()||PROVIDERS.openai.base;saveCfg(cfg);}
+  function readCfg(){var pv=$('v9Pv').value;cfg.provider=pv;cfg.models[pv]=$('v9Model').value.trim()||PROVIDERS[pv].model;if(!cfg.cloud)cfg.keys[pv]=$('v9Key').value.trim();if(pv==='openai')cfg.base=$('v9Base').value.trim()||PROVIDERS.openai.base;saveCfg(cfg);}
   fillCfg();
   $('v9Pv').onchange=function(){cfg.provider=$('v9Pv').value;saveCfg(cfg);fillCfg();};
   ['v9Model','v9Key','v9Base'].forEach(function(id){$(id).onchange=readCfg;});
   back.querySelectorAll('[data-preset]').forEach(function(b){b.onclick=function(){var p=PRESETS.filter(function(x){return x.id===b.dataset.preset;})[0];$('v9Base').value=p.base;$('v9Model').value=p.model;readCfg();};});
   $('v9KeyShow').onclick=function(){var k=$('v9Key');k.type=k.type==='password'?'text':'password';this.textContent=k.type==='password'?'顯示':'隱藏';};
-  $('v9KeyDel').onclick=function(){var pv=$('v9Pv').value;cfg.keys[pv]='';saveCfg(cfg);$('v9Key').value='';};
+  $('v9KeyDel').onclick=function(){var pv=$('v9Pv').value;
+    if(cfg.cloud){ if(!cfg.keys[pv])return; if(!confirm('從雲端移除 '+PROVIDERS[pv].label+' 的 API key？移除後手機和電腦都要重新設定。'))return;
+      window.V19AI.setKey(pv,'').then(function(){cfg.keys[pv]='';fillCfg();try{v16SetLbl();}catch(e){}}).catch(function(e){alert('沒有移除：'+(e.message||e));}); return; }
+    cfg.keys[pv]='';saveCfg(cfg);$('v9Key').value='';};
+  if($('v9KeyCloud'))$('v9KeyCloud').onclick=function(){var pv=$('v9Pv').value,k=$('v9Key').value.trim(),b=this; if(!k){$('v9Key').focus();return;}
+    b.disabled=true; b.textContent='存到雲端中…';
+    window.V19AI.setKey(pv,k).then(function(st){ cfg.keys[pv]=(st.keys||{})[pv]||''; $('v9Key').value=''; fillCfg(); try{v16SetLbl();}catch(e){} b.textContent='已存到雲端 ✓'; setTimeout(function(){b.textContent='存到雲端';},2500); })
+      .catch(function(e){ alert('沒有存到雲端：'+(e.message||e)); b.textContent='存到雲端'; }).then(function(){b.disabled=false;}); };
   back.querySelector('[data-a=x]').onclick=function(){if(groups.length&&!confirm('AI 整理的結果還沒排入，確定關閉？'))return;if(running)running.ctl.abort();back.close();};
 
   $('v9Mask').onclick=function(){
@@ -6811,12 +6847,14 @@ const q=s=>p.querySelector(s), hall=q('#hall'), btn=q('#enter');
 const srcInfo=document.getElementById('srcInfo');
 const ready=()=>typeof FULL!=='undefined'&&FULL&&FULL.t&&FULL.t.length>0;
 
-/* ---------- 換色（每次打開預設狐狸，不記憶） ---------- */
-function setTheme(k){
+/* ---------- 換色（預設狐狸；v19：登入後套用帳號記住的配色，換色會記到〈帳號〉頁） ---------- */
+function setTheme(k,quiet){
   if(THEMES.indexOf(k)<0)k='fox';
   root.dataset.theme=k;
   document.querySelectorAll('.thdot').forEach(b=>{const on=b.dataset.th===k;b.setAttribute('aria-checked',on?'true':'false');b.tabIndex=on?0:-1;});
+  if(!quiet){try{window.dispatchEvent(new CustomEvent('v19theme',{detail:k}));}catch(e){}}
 }
+window.V13setTheme=function(k){setTheme(k,true);};
 document.addEventListener('keydown',e=>{
   const d=e.target.closest&&e.target.closest('.thdot'); if(!d)return;
   const i=THEMES.indexOf(d.dataset.th), n=e.key==='ArrowRight'||e.key==='ArrowDown'?1:e.key==='ArrowLeft'||e.key==='ArrowUp'?-1:0;
@@ -6929,7 +6967,7 @@ function later(){wrapTabs();wrapRange();setSub();hlRange();}
 /* 文件標題 */
 document.title=document.title.replace('工作甘特圖','工作管理系統');
 
-setTheme('fox'); paint(); later();
+setTheme('fox',true); paint(); later();
 window.addEventListener('load',later);
 let tries=0; const tm=setInterval(()=>{later();if(++tries>20)clearInterval(tm);},250);
 })();
@@ -7521,7 +7559,7 @@ const SCRIPTS={
     {sel:()=>firstVis('#content .subwrap .bar:not(.predbar)'),ic:'drag',tx:'拖曳長條改日期',sub:'放開後右下角可按「復原」',on:'drag'}]},
   8:{view:'gantt',changes:true,steps:[
     {sel:'#v16OpenAI',ic:'mic',tx:'開始交辦',on:'click'},
-    {sel:'#v9Key',ic:'key',tx:'先貼上 API key',sub:'只存在這台電腦的瀏覽器',on:'next',skipIf:()=>{const k=$('#v9Key');return !k||!!k.value.trim();}},
+    {sel:'#v9Key',ic:'key',tx:'先貼上 API key',sub:'按「存到雲端」，手機和電腦共用',on:'next',skipIf:()=>{const k=$('#v9Key');return !k||!!k.value.trim()||!!(window.V19AI&&window.V19AI.on()&&window.V9&&V9.aiCfg&&(V9.aiCfg().keys[V9.aiCfg().provider]||''));}},
     {sel:'#v9Note',ic:'edit',tx:'貼上會議筆記或交辦內容',sub:'貼好按「下一步」',on:'next'},
     {sel:'#v9Mask',ic:'tap',tx:'遮罩並預覽要送出的內容',on:'click'},
     {sel:'#v9Send',ic:'mic',tx:'送出給 AI',sub:'等它整理，大約 20～90 秒',on:'click'},
@@ -9195,7 +9233,7 @@ function getToken(){
 function login(){
   return getToken().then(function(t){return api('login',{token:t});}).then(function(r){
     if(!r||!r.ok){var e=new Error(errText(r));e.code=r&&r.err;throw e;}
-    S.sess=r.sess; S.me=r.me; persist(); paintSplit(); return r;
+    S.sess=r.sess; S.me=r.me; persist(); paintSplit(); applyTheme(); return r;
   });
 }
 
@@ -9266,6 +9304,28 @@ function enterView(force){
     .catch(function(e){homeMsg(esc(e&&e.message||e),true);})
     .then(function(){busy(false);});
 }
+/* ---------- 第 3 批：AI 由 Apps Script 代打 ---------- */
+var AIST={cfg:{},keys:{}}, aiPushT=null;
+window.V19AI={
+  on:function(){return !!(S.inSys&&S.mode==='edit'&&S.sess);},
+  state:function(){return AIST;},
+  call:function(p,signal){
+    return fetch(GAS,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({op:'ai',sess:S.sess},p)),redirect:'follow',signal:signal})
+      .then(function(r){ if(!r.ok)throw new Error('連線失敗（'+r.status+'）'); return r.json(); });
+  },
+  test:function(p){ return api('aiTest',p).then(function(r){ return (r&&r.ok)?(r.lines||[]):['✕ '+errText(r)]; },function(e){return ['✕ 連不到雲端：'+(e.message||e)];}); },
+  setKey:function(pv,key){ return api('aiKey',{pv:pv,key:key}).then(function(r){ if(!r||!r.ok)throw new Error(errText(r)); AIST=r.ai||AIST; return AIST; }); },
+  push:function(cfg){ clearTimeout(aiPushT); aiPushT=setTimeout(function(){ api('aiSet',{cfg:cfg}).then(function(r){ if(r&&r.ok&&r.ai)AIST=r.ai; }).catch(function(){}); },800); },
+  dropLocal:function(pv){ try{var c=JSON.parse(localStorage.getItem('v9AI')||'{}'); if(c&&c.keys){delete c.keys[pv]; localStorage.setItem('v9AI',JSON.stringify(c));}}catch(e){} }
+};
+/* ---------- 第 3 批：配色記憶（存在〈帳號〉頁，手機和電腦同步） ---------- */
+function applyTheme(){ var k=S.me&&S.me.theme; if(k&&window.V13setTheme&&document.documentElement.dataset.theme!==k)window.V13setTheme(k); }
+var themeT=null;
+window.addEventListener('v19theme',function(e){
+  var k=e.detail; if(!S.sess||!S.me||!k)return;
+  S.me.theme=k; persist(); clearTimeout(themeT);
+  themeT=setTimeout(function(){ api('theme',{theme:k}).catch(function(){}); },600);
+});
 function loadArgs(x){return Object.assign({mode:S.mode==='edit'?'edit':'view'},x||{});}
 
 /* ---------------- 載入資料 ---------------- */
@@ -9276,7 +9336,8 @@ function loadRes(r,opt){
   var keep=opt.first?null:curView(), y=window.scrollY;
   S.loading=true;
   try{
-    S.res=r; S.lastLoad=Date.now(); if(r.notes)S.notes=r.notes;
+    S.res=r; S.lastLoad=Date.now(); if(r.notes)S.notes=r.notes; if(r.ai)AIST=r.ai;
+    if(r.me){ var th0=S.me&&S.me.theme; S.me=Object.assign({},S.me||{},r.me); if(S.me.theme&&S.me.theme!==th0)persist(); applyTheme(); }
     D().loadWb(D().wbFromSheets(r.sheets),{name:'Google 試算表',cloud:true});
     var out=null; if(opt.payload)out=D().apply(opt.payload);
     S.base=D().snapshot();
@@ -9519,6 +9580,7 @@ function logout(){
 
 /* ---------------- 啟動 ---------------- */
 function init(){
+  try{applyTheme();}catch(e){}
   var tries=0, t=setInterval(function(){ if(homeSetup()||++tries>40)clearInterval(t); },150);
   var prev=window.V17onExp;
   window.V17onExp=function(c){ var r; if(prev)r=prev.apply(this,arguments); try{onChange();}catch(e){console.error(e);} return r; };
@@ -9819,7 +9881,10 @@ html[data-theme] #post .v19-bar .v19-nt .c{display:inline-block;min-width:18px;m
   .v9-dlg,.pdlg,.v19-dlg{max-width:calc(100vw - 16px)!important;box-sizing:border-box;}
   .v9-dlg select,.v9-dlg input,.v9-dlg textarea,.pdlg select,.pdlg input{max-width:100%;box-sizing:border-box;}
   .v9-dlg .v9-row{flex-wrap:wrap;}
-  .v9-dlg.v16-ai .v16-astep{font-size:12px;}
+  .v9-dlg.v16-ai .v16-astep{margin:4px 10px;}
+  html[data-theme] .v9-dlg.v16-ai .v16-astep button.v16-sb{font-size:12.5px;line-height:1.35;padding-top:7px;padding-bottom:7px;white-space:normal;letter-spacing:0;}
+  .v9-dlg.v16-ai .v16-astep button.v16-sb small{display:none;}
+  .v9-dlg.v16-ai .v16-aih{flex-wrap:wrap;gap:8px;}
 }
 </style>
 
