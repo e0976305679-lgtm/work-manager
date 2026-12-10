@@ -10,9 +10,10 @@
 var CFG = {
   CLIENT_ID: '246482775527-4jfjrv3f2iqmb72qqussl5aj1fgg0dps.apps.googleusercontent.com',
   SESSION_DAYS: 30,
-  READ_SHEETS: ['任務主表', '設定', '循環步驟表', '假日表', '週期任務', '範本庫'],
+  READ_SHEETS: ['任務主表', '設定', '循環步驟表', '假日表', '週期任務', '範本庫', '短名'],
   ACC: '帳號', STAGE: '暫存區', STAGE_DATA: '暫存資料', NOTES: '主管意見',
-  CHUNK: 40000
+  CHUNK: 40000,
+  SITE: 'https://e0976305679-lgtm.github.io/work-manager/'
 };
 
 /* setup() 第一次執行時寫進〈帳號〉頁的名單。存放庫裡永遠留空，只在貼進 Apps Script 時填。
@@ -34,6 +35,9 @@ function setup() {
   sd.hideSheet();
   sheet_(CFG.NOTES, ['意見ID', '時間', '信箱', 'Google 名稱', '專案', '步驟', '子任務', '內容', '回覆對象', '擁有者已讀', '主管已讀'])
     .getRange('B2:B').setNumberFormat('yyyy/mm/dd hh:mm:ss');
+  // 專案短名（月曆標籤、甘特圖標題用）：自動縮得不好時，在這頁填一行就會覆蓋
+  var sn = sheet_('短名', ['專案全名（照任務主表的專案欄完整貼上）', '短名（建議 6 個字以內）']);
+  sn.setColumnWidth(1, 420); sn.setColumnWidth(2, 200);
   // 負責人清單：轉成試算表時動態範圍會不見，改成固定範圍
   var set = ss.getSheetByName('設定');
   if (set) {
@@ -45,6 +49,7 @@ function setup() {
       }
     }
   }
+  ScriptApp.getProjectTriggers();   // 讓「排程」權限在授權時一起給（通知信 10 分鐘合併用）
   return '設定完成';
 }
 function sheet_(name, header) {
@@ -172,11 +177,17 @@ var API = {
   me: function (req, who) { return { ok: true, me: me_(who, who.gname) }; },
   load: function (req, who) {
     var ss = SpreadsheetApp.getActive();
-    if (who.role !== '編輯') return { ok: false, err: 'view_soon', me: me_(who, who.gname) };
+    if (req.mode === 'view' || who.role !== '編輯') {
+      if (req.mode === 'edit') return { ok: false, err: 'view_only', me: me_(who, who.gname) };
+      var preview = who.role === '編輯';
+      return { ok: true, view: true, preview: preview, me: me_(who, who.gname), owner: ownerName_(),
+        sheets: readView_(), notes: preview ? [] : notesFor_(who) };
+    }
     return {
       ok: true, me: me_(who, who.gname), sheets: readSheets_(),
       stage: req.noStage ? null : stageInfo_(),
       tz: ss.getSpreadsheetTimeZone(),
+      notes: notesFor_(who),
       backupUrl: 'https://docs.google.com/spreadsheets/d/' + ss.getId() + '/export?format=xlsx',
       sheetUrl: ss.getUrl()
     };
@@ -234,8 +245,134 @@ var API = {
       return { ok: true, n: ops.length };
     } finally { lock.releaseLock(); }
   },
-  logout: function (req, who) { PropertiesService.getScriptProperties().deleteProperty(who.key); return { ok: true }; }
+  logout: function (req, who) { PropertiesService.getScriptProperties().deleteProperty(who.key); return { ok: true }; },
+  /* 主管意見：檢視帳號送出（第一行自動加「MMDD檢視模式備註」），直接寫入，不經暫存區 */
+  note: function (req, who) {
+    if (who.role === '編輯') return { ok: false, err: 'preview' };
+    var text = String(req.text || '').trim();
+    if (!text) return { ok: false, err: 'empty' };
+    if (text.length > 2000) text = text.slice(0, 2000);
+    var lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      var now = new Date(), tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone();
+      var body = Utilities.formatDate(now, tz, 'MMdd') + '檢視模式備註\n' + text;
+      var name = who.name || who.gname || who.email.split('@')[0];
+      appendNote_([newId_(), now, who.email, name, clip_(req.p), clip_(req.step), clip_(req.sub), body, '', '', 'Y']);
+      queueMail_({ email: who.email, name: name, p: String(req.p || ''), sub: String(req.sub || ''), text: text, at: Utilities.formatDate(now, tz, 'MM/dd HH:mm') });
+    } finally { lock.releaseLock(); }
+    return { ok: true, notes: notesFor_(who) };
+  },
+  /* 擁有者回覆：一對一，只有那位主管看得到 */
+  reply: function (req, who) {
+    needEdit_(who);
+    var to = String(req.to || '').toLowerCase(), text = String(req.text || '').trim();
+    var acc = account_(to);
+    if (!acc || acc.role !== '檢視') return { ok: false, err: 'bad_to' };
+    if (!text) return { ok: false, err: 'empty' };
+    var lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      appendNote_([newId_(), new Date(), who.email, who.name || who.gname || '', clip_(req.p), clip_(req.step), clip_(req.sub), text.slice(0, 2000), to, 'Y', '']);
+    } finally { lock.releaseLock(); }
+    return { ok: true, notes: notesFor_(who) };
+  },
+  /* 標成已讀：擁有者讀主管的意見、主管讀擁有者的回覆 */
+  read: function (req, who) {
+    var ids = req.ids || []; if (!ids.length) return { ok: true, notes: notesFor_(who) };
+    var sh = SpreadsheetApp.getActive().getSheetByName(CFG.NOTES); if (!sh || sh.getLastRow() < 2) return { ok: true, notes: [] };
+    var lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try {
+      var rows = sh.getRange(2, 1, sh.getLastRow() - 1, 11).getValues(), col = who.role === '編輯' ? 10 : 11;
+      rows.forEach(function (r, i) {
+        if (ids.indexOf(String(r[0])) < 0) return;
+        var mine = who.role === '編輯' ? String(r[8]) === '' : String(r[8]).toLowerCase() === who.email;
+        if (mine && !r[col - 1]) sh.getRange(i + 2, col).setValue('Y');
+      });
+    } finally { lock.releaseLock(); }
+    return { ok: true, notes: notesFor_(who) };
+  },
+  notes: function (req, who) { return { ok: true, notes: (who.role === '編輯' && req.preview) ? [] : notesFor_(who) }; }
 };
+
+/* ======================= 檢視模式與主管意見 ======================= */
+var VIEW_SHEETS = ['任務主表', '設定', '循環步驟表', '假日表', '週期任務', '短名'];
+function readView_() {
+  var out = readSheets_().filter(function (s) { return VIEW_SHEETS.indexOf(s.name) >= 0; });
+  out.forEach(function (s) {
+    if (s.name !== '任務主表') return;
+    var v = s.values, hr = -1, col = -1;
+    for (var r = 0; r < Math.min(12, v.length) && col < 0; r++)
+      for (var c = 0; c < v[r].length; c++) if (String(v[r][c]).replace(/\s/g, '') === '備註') { hr = r; col = c; break; }
+    if (col >= 0) for (var r2 = hr + 1; r2 < v.length; r2++) v[r2][col] = '';
+  });
+  return out;
+}
+function ownerName_() {
+  var sh = SpreadsheetApp.getActive().getSheetByName(CFG.ACC); if (!sh || sh.getLastRow() < 2) return '';
+  var rows = sh.getRange(2, 1, sh.getLastRow() - 1, 3).getValues();
+  for (var i = 0; i < rows.length; i++) if (String(rows[i][1]).trim() === '編輯') return String(rows[i][2]).trim() || String(rows[i][0]).split('@')[0];
+  return '';
+}
+function ownerEmail_() {
+  var sh = SpreadsheetApp.getActive().getSheetByName(CFG.ACC); if (!sh || sh.getLastRow() < 2) return '';
+  var rows = sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues();
+  for (var i = 0; i < rows.length; i++) if (String(rows[i][1]).trim() === '編輯') return String(rows[i][0]).trim();
+  return '';
+}
+function newId_() { return 'N' + Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyMMddHHmmss') + Math.floor(Math.random() * 900 + 100); }
+function appendNote_(row) {
+  var sh = SpreadsheetApp.getActive().getSheetByName(CFG.NOTES);
+  sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+}
+/* 擁有者：全部；檢視帳號：只有自己寫的、和擁有者回給自己的（看不到其他主管） */
+function notesFor_(who) {
+  var sh = SpreadsheetApp.getActive().getSheetByName(CFG.NOTES);
+  if (!sh || sh.getLastRow() < 2) return [];
+  var tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone(), owner = who.role === '編輯';
+  var rows = sh.getRange(2, 1, sh.getLastRow() - 1, 11).getValues(), out = [];
+  rows.forEach(function (r) {
+    if (!r[0]) return;
+    var email = String(r[2]).toLowerCase(), to = String(r[8]).toLowerCase(), fromOwner = to !== '';
+    if (!owner && email !== who.email && to !== who.email) return;
+    var at = r[1] instanceof Date ? Utilities.formatDate(r[1], tz, 'yyyy-MM-dd HH:mm') : String(r[1]);
+    var n = { id: String(r[0]), at: at, name: String(r[3]), p: String(r[4]), step: String(r[5]), sub: String(r[6]), text: String(r[7]), fromOwner: fromOwner,
+      read: owner ? (fromOwner || !!r[9]) : (!fromOwner || !!r[10]) };
+    if (owner) n.viewer = fromOwner ? to : email;     // 這則屬於和哪一位主管的對話
+    out.push(n);
+  });
+  return out;
+}
+/* 通知信：只寄給擁有者；10 分鐘內的意見合併成一封（每位主管一封） */
+function queueMail_(item) {
+  var props = PropertiesService.getScriptProperties(), q = [];
+  try { q = JSON.parse(props.getProperty('mailQ') || '[]'); } catch (e) {}
+  q.push(item); props.setProperty('mailQ', JSON.stringify(q));
+  var t = +(props.getProperty('mailT') || 0);
+  if (!t || Date.now() - t > 30 * 60 * 1000) {
+    try {
+      ScriptApp.getProjectTriggers().forEach(function (tr) { if (tr.getHandlerFunction() === 'flushMail') ScriptApp.deleteTrigger(tr); });
+      ScriptApp.newTrigger('flushMail').timeBased().after(10 * 60 * 1000).create();
+      props.setProperty('mailT', String(Date.now()));
+    } catch (e) { flushMail(); }     // 建不了排程就直接寄
+  }
+}
+function flushMail() {
+  var props = PropertiesService.getScriptProperties(), lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  var q = [];
+  try { try { q = JSON.parse(props.getProperty('mailQ') || '[]'); } catch (e) {} props.deleteProperty('mailQ'); props.deleteProperty('mailT'); }
+  finally { lock.releaseLock(); }
+  try { ScriptApp.getProjectTriggers().forEach(function (tr) { if (tr.getHandlerFunction() === 'flushMail') ScriptApp.deleteTrigger(tr); }); } catch (e) {}
+  if (!q.length) return;
+  var to = ownerEmail_(); if (!to) return;
+  var by = {};
+  q.forEach(function (x) { (by[x.email] = by[x.email] || []).push(x); });
+  Object.keys(by).forEach(function (k) {
+    var list = by[k], name = list[0].name;
+    var lines = list.map(function (x) { return '・' + x.at + '　' + x.p + (x.sub ? '／' + x.sub : '') + '\n　' + x.text.replace(/\n/g, '\n　'); });
+    MailApp.sendEmail({ to: to, subject: '【工作管理系統】' + name + ' 留了 ' + list.length + ' 則意見',
+      body: name + ' 在檢視模式留了 ' + list.length + ' 則意見：\n\n' + lines.join('\n\n') + '\n\n打開工作管理系統回覆：' + CFG.SITE + '\n\n（這封信只寄給你，主管們不會收到。）' });
+  });
+}
 
 /* ======================= 寫入小工具 ======================= */
 function same_(a, b) {
