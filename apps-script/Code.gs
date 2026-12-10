@@ -961,13 +961,28 @@ function wkAI_(D) {
     + '格式：第一行「' + md_(P.rep) + ' 手上案子：」；接著 6～8 行編號清單，每行「專案短名：目前狀況」，逾期的在句尾加（已過 M/D），有到期日的加（M/D）；小事可以合併成一行。空一行後寫「總結回報：」一段，先寫本週完成了哪些，再寫要注意的逾期項目。\n'
     + '規則：只根據提供的資料，不要編造人名、日期或結果；沿用上一頁清單裡還在進行的項目並更新狀況，已完成或結案的拿掉，新的補上；[信箱]、[電話] 這類遮罩照抄。\n'
     + '只回傳 JSON：{"b4":"…"}';
-  var think = pv === 'gemini' ? (/2\.5/.test(model) ? { thinkingBudget: 0 } : (/pro/i.test(model) ? null : { thinkingLevel: 'low' })) : null;
-  var r = aiCall_({ pv: pv, model: model, base: cfg.base, sys: sys, user: JSON.stringify(user, null, 1), json: true, think: think });
-  if (!r.ok) return { ok: false, why: (r.status ? 'HTTP ' + r.status + '・' : '') + (r.msg || r.err) };
-  var t = String(r.text || '').replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, ''), j = null;
-  try { j = JSON.parse(t); } catch (e) { var a = t.indexOf('{'), b = t.lastIndexOf('}'); if (a >= 0 && b > a) try { j = JSON.parse(t.slice(a, b + 1)); } catch (e2) {} }
-  var b4 = j && String(j.b4 || '').trim();
-  return b4 ? { ok: true, b4: b4, model: model } : { ok: false, why: 'AI 回傳格式看不懂' };
+  // 同電腦版：忙線（429／5xx）或回傳看不懂時，等一下重試一次；Gemini 再改用備用型號
+  var chain = [model]; if (pv === 'gemini') ['gemini-flash-lite-latest', 'gemini-2.5-flash'].forEach(function (m) { if (chain.indexOf(m) < 0) chain.push(m); });
+  var why = '', userTxt = JSON.stringify(user, null, 1);
+  for (var i = 0; i < chain.length; i++) {
+    for (var k = 0; k < (i === 0 ? 2 : 1); k++) {
+      var md = chain[i], think = pv === 'gemini' ? (/2\.5/.test(md) ? { thinkingBudget: 0 } : (/pro/i.test(md) ? null : { thinkingLevel: 'low' })) : null;
+      var r = aiCall_({ pv: pv, model: md, base: cfg.base, sys: sys, user: userTxt, json: true, think: think });
+      if (r.ok) {
+        var t = String(r.text || '').replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, ''), j = null;
+        try { j = JSON.parse(t); } catch (e) { var a = t.indexOf('{'), b = t.lastIndexOf('}'); if (a >= 0 && b > a) try { j = JSON.parse(t.slice(a, b + 1)); } catch (e2) {} }
+        var b4 = j && String(j.b4 || '').trim();
+        if (b4) return { ok: true, b4: b4, model: md };
+        why = md + '：回傳格式看不懂';
+      } else {
+        why = md + '：' + (r.status ? 'HTTP ' + r.status + '・' : '') + String(r.msg || r.err).slice(0, 120);
+        var busy = r.err === 'ai_net' || r.err === 'ai_empty' || (r.err === 'ai_http' && (r.status === 429 || r.status >= 500));
+        if (!busy && !(pv === 'gemini' && r.status === 404)) return { ok: false, why: why };
+      }
+      if (k === 0 && i === 0) Utilities.sleep(8000);
+    }
+  }
+  return { ok: false, why: why };
 }
 function weeklyReport(opt) {
   opt = opt && typeof opt === 'object' && !opt.triggerUid ? opt : {};
