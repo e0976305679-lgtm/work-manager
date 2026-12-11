@@ -925,7 +925,7 @@ window.__WE_TEST__={openModal:openModal,exportXlsx:weExportXlsx,exportHtml:weExp
 'use strict';
 if(window.__OC_INIT__)return; window.__OC_INIT__=true;
 
-var LSK='ganttOwnerView_v1';
+var LSK='ganttOwnerView_v2';
 var UNA='未指派';
 /* 手挑的高辨識度色盤（淺色／深色模式都看得清楚） */
 var PAL=['#487f80','#507459','#b43e32','#8b5cf6','#a56b17','#0d9488',
@@ -933,7 +933,7 @@ var PAL=['#487f80','#507459','#b43e32','#8b5cf6','#a56b17','#0d9488',
          '#c026d3','#b45309','#dc2626','#0891b2'];
 
 var OWN=[], OCOL={}, CNT={}, CLASH=new Set(), PAIRS=[];
-var OC={color:true, names:true, lanes:false, only:false, sel:null};
+var OC={color:false, names:false, lanes:false, only:false, sel:null};
 try{var _s=JSON.parse(localStorage.getItem(LSK)||'null');
     if(_s){OC.color=!!_s.color;OC.names=!!_s.names;OC.lanes=!!_s.lanes;}}catch(e){}
 function ocSave(){try{localStorage.setItem(LSK,JSON.stringify({color:OC.color,names:OC.names,lanes:OC.lanes}));}catch(e){}}
@@ -11278,6 +11278,19 @@ html[data-theme] .v19-subw button.v19-subx{position:absolute;top:12px;right:12px
   .v19-sub .sb-pvbox{height:72dvh;min-height:380px}
   .v19-sub .sb-jump{display:inline-block}
 }
+/* 主管畫面右下角的訂閱懸浮按鈕（正方形 72×72，顏色跟著主題的主色；已訂閱變白底主色框＋✓） */
+.v19-fab{position:fixed;z-index:39;right:max(16px,calc((100vw - 560px)/2 + 16px));bottom:calc(96px + env(safe-area-inset-bottom));-webkit-tap-highlight-color:transparent}
+.v19-fab[hidden]{display:none!important}
+html[data-theme] .v19-fab{width:72px;height:72px;border-radius:20px;border:0;margin:0;padding:0;min-height:0;cursor:pointer;background:var(--p);color:var(--pt);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font:inherit;font-size:13px;font-weight:800;letter-spacing:.12em;text-transform:none;box-shadow:0 12px 26px rgba(57,49,48,.30),0 2px 6px rgba(57,49,48,.18);transition:transform .12s}
+html[data-theme] .v19-fab:hover{background:var(--ph)}
+html[data-theme] .v19-fab:active{transform:scale(.95)}
+html[data-theme] .v19-fab:focus-visible{outline:3px solid var(--tc);outline-offset:3px}
+.v19-fab svg{width:28px;height:28px;flex:none}
+.v19-fab .tx{line-height:1;padding-left:.12em;white-space:nowrap}
+html[data-theme] .v19-fab.on,html[data-theme] .v19-fab.on:hover{background:#FFFDF8;color:var(--ink);box-shadow:0 0 0 2.5px var(--p) inset,0 12px 26px rgba(57,49,48,.22)}
+.v19-fab .bd{position:absolute;top:-6px;right:-6px;width:24px;height:24px;border-radius:12px;background:var(--p);color:var(--pt);border:2px solid #FFFDF8;font-size:13px;font-weight:900;display:none;align-items:center;justify-content:center;line-height:1;letter-spacing:0}
+.v19-fab.on .bd{display:flex}
+@media print{.v19-fab{display:none!important}}
 /* 小專案（流程只有 1～2 步）收成一行：電腦版專案總覽、手機版專案卡清單 */
 .v19-small,.m-small{margin:12px 2px 4px;font-size:12.5px;color:#8C8078;line-height:2}
 html[data-theme] .v19-small .v19-smb,html[data-theme] .m-small .m-smb{display:inline-block;background:#F4EFE7;border:1px solid #E6DDD0;color:#5E566E;border-radius:14px;padding:1px 10px;margin:0 6px 4px 0;font:inherit;font-size:12.5px;cursor:pointer;min-height:0;box-shadow:none;text-transform:none}
@@ -11315,7 +11328,7 @@ function open(){
 }
 function fail(r,e){ var b=P&&P.w.querySelector('.v19-subld'); if(b)b.innerHTML='讀不到訂閱設定：'+esc(r?V().errText(r):(e&&e.message||'連線失敗'))+'<br><button type="button" class="sb-mute" data-sa="retry" style="margin-top:12px">再試一次</button>'; }
 function first(st){
-  P.st=st; P.owner=st.owner||'擁有者';
+  P.st=st; P.owner=st.owner||'擁有者'; fabState(st);
   P.cfg={daily:Object.assign({},st.def.daily,st.daily?st.daily.cfg:{}),weekly:Object.assign({},st.def.weekly,st.weekly?st.weekly.cfg:{})};
   if(st.daily&&st.daily.on&&!(st.weekly&&st.weekly.on))P.kind='daily';
   shell(); paint(); preview();
@@ -11397,7 +11410,7 @@ function sub(k,on,btn){
   V().api('subSet',{kind:k,on:on,cfg:norm(k,P.cfg[k])}).then(function(r){
     if(!P)return;
     if(!r||!r.ok){ if(btn)btn.disabled=false; toast(r&&r.err==='sub_owner'?'擁有者不用訂閱：你本來就會收到每日信和週報信':'沒有成功：'+V().errText(r)); return; }
-    P.st=r.sub; var s=r.sub[k];
+    P.st=r.sub; fabState(r.sub); var s=r.sub[k];
     P.cfg[k]=Object.assign({},r.sub.def[k],s?s.cfg:{});
     P.kind=k; P.cus[k]=false; paint(); preview();
     toast(on?('已訂閱'+KN[k]+'：'+(s?s.desc:'')+'。下一封 '+nextTxt(s&&s.next)):('已取消'+KN[k]+'，之後不會再寄'));
@@ -11436,8 +11449,31 @@ function onKey(e){ if(e.key==='Escape'&&P){ e.stopPropagation(); e.preventDefaul
 function close(){
   if(!P)return false;
   clearTimeout(P.pt); if(P.w.parentNode)P.w.parentNode.removeChild(P.w);
-  document.removeEventListener('keydown',onKey,true); P=null; return true;
+  document.removeEventListener('keydown',onKey,true); P=null; fabSync(); return true;
 }
+/* ---- 右下角訂閱懸浮按鈕：只在主管畫面（檢視／預覽），總覽、行事曆、甘特圖都在；打開視窗或面板時先藏起來 ---- */
+var FAB=null, FON=false, FASKED=false, FRAF=0;
+var FIC='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.6"/><path d="M3.9 7.2l8.1 5.9 8.1-5.9"/></svg>';
+function viewing(){ try{var s=window.V19&&V19.state(); return !!(s&&s.inSys&&(s.mode==='view'||s.mode==='preview'));}catch(e){return false;} }
+function fabState(st){ FON=!!(st&&((st.daily&&st.daily.on)||(st.weekly&&st.weekly.on))); fabPaint(); }
+function fabPaint(){
+  if(!FAB)return;
+  FAB.classList.toggle('on',FON);
+  FAB.innerHTML=FIC+'<span class="tx">'+(FON?'已訂閱':'訂閱')+'</span><span class="bd" aria-hidden="true">✓</span>';
+  FAB.setAttribute('aria-label',FON?'已訂閱工作進度信，點一下調整':'訂閱工作進度信');
+  FAB.title=FON?'已訂閱：點一下調整時間或內容':'訂閱每日回報／週報';
+}
+function fabSync(){
+  FRAF=0;
+  var show=viewing();
+  if(show&&!FAB){ FAB=document.createElement('button'); FAB.type='button'; FAB.className='v19-fab'; FAB.addEventListener('click',open); document.body.appendChild(FAB); fabPaint(); }
+  if(!FAB)return;
+  if(show&&!FASKED){ FASKED=true; V().api('subGet').then(function(r){ if(r&&r.ok)fabState(r.sub); }).catch(function(){}); }
+  var cover=!!document.querySelector('.v19-subw,.v19-back,.m-pop-back,.m-back,.m-menu,.v19Lchip,.v19L');
+  FAB.hidden=!show||cover;
+}
+function fabLater(){ if(!FRAF)FRAF=requestAnimationFrame(fabSync); }
+new MutationObserver(fabLater).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['class','hidden']});
 /* 流程只有 1～2 步的專案：不畫成一列／一張卡，收成最下面一行 */
 window.V19small=function(inst){
   var c=inst&&inst.ch; if(!c||c.mixed||!c.nodes)return false;
