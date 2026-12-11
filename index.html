@@ -1475,13 +1475,13 @@ function parseRules(G,steps,opts,warn){
   if(!G)return [];
   var hi=findHeader(G,['任務名稱']); if(hi<0){warn.push('〈週期任務〉找不到「任務名稱」表頭。');return [];}
   var C=mapCols(G.rows[hi],{n:['任務名稱'],trig:['觸發型態'],type:['週期類型'],d:['週幾/每月幾號','週幾／每月幾號','週幾'],
-    rm:['備註'],cat:['對應類別'],rng:['展開步驟範圍']});
+    rm:['備註'],cat:['對應類別'],rng:['展開步驟範圍'],bundle:['每月合併']});
   var trigList=opts.trig.length?opts.trig:KNOWN_TRIG;
   var out=[];
   for(var i=hi+1;i<G.rows.length;i++){
     var r=G.rows[i]||[], row=G.r0+i+1; var nm=C.n>=0?nz(r[C.n]).trim():''; if(!nm)continue;
     var x={_row:row,name:nm,trig:C.trig>=0?nz(r[C.trig]).trim():'',type:C.type>=0?nz(r[C.type]).trim():'',
-      day:C.d>=0?numOf(r[C.d]):null,rm:C.rm>=0?nz(r[C.rm]):'',cat:C.cat>=0?nz(r[C.cat]).trim():'',rng:C.rng>=0?nz(r[C.rng]).trim():'',ok:true};
+      day:C.d>=0?numOf(r[C.d]):null,rm:C.rm>=0?nz(r[C.rm]):'',cat:C.cat>=0?nz(r[C.cat]).trim():'',rng:C.rng>=0?nz(r[C.rng]).trim():'',bundle:C.bundle>=0&&/^(是|y|yes|true|1|✓|v)$/i.test(nz(r[C.bundle]).trim()),ok:true};
     var where='〈週期任務〉第 '+row+' 列「'+nm+'」';
     if(KNOWN_TRIG.indexOf(x.trig)<0||trigList.indexOf(x.trig)<0){warn.push(where+'的觸發型態「'+(x.trig||'空白')+'」系統不認得，這條先不顯示。');x.ok=false;}
     if(KNOWN_TYPE.indexOf(x.type)<0){warn.push(where+'的週期類型「'+(x.type||'空白')+'」系統不認得，這條先不顯示。');x.ok=false;}
@@ -1581,7 +1581,7 @@ function statusOf(t,all){
   if(t.blk)return '等待中';
   if(g===0&&t.stp!=null){
     for(var i=0;i<all.length;i++){var x=all[i];
-      if(x!==t&&x.cat===t.cat&&x.p===t.p&&x.stp!=null&&x.stp<t.stp&&!x.gBlank&&(+x.g||0)<100)return '等待中';}
+      if(x!==t&&x.cat===t.cat&&x.p===t.p&&(x.fk||'')===(t.fk||'')&&x.stp!=null&&x.stp<t.stp&&!x.gBlank&&(+x.g||0)<100)return '等待中';}
   }
   if(g<100&&t.e&&dnum(today())>dnum(t.e))return '逾期';
   if(g>0)return '進行中';
@@ -1660,7 +1660,16 @@ function ruleOfProject(cat,p){
   return best;
 }
 
-window.CAL={p2:p2,ymdOf:ymdOf,today:today,dnum:dnum,addD:addD,isoWd:isoWd,isOff:isOff,holName:holName,offReason:offReason,
+/* v19 第 7 批：每月合併——同一類別標了「每月合併」的週期任務，同一個月排進同一個專案「YYYYMM類別」（例：202612業績報表）；
+   步驟之間互不等待，各期的流程鍵照舊（判斷「本期已排入」用） */
+function bundleRulesOf(cat){return (APP.rules||[]).filter(function(r){return r.ok&&!r.manual&&r.bundle&&r.cat===cat;});}
+function bundleName(r,base){return String(base).slice(0,4)+String(base).slice(5,7)+r.cat;}
+function isBundleProj(cat,p){
+  var rs=bundleRulesOf(cat); if(!rs.length)return false;
+  if(/^\d{6}$/.test(String(p).slice(0,6))&&String(p).slice(6)===cat)return true;
+  return (FULL.t||[]).some(function(t){ if(t.cat!==cat||t.p!==p||!t.fk)return false; var f=parseFk(t.fk); return !!f&&rs.some(function(r){return r.name===f.name;}); });
+}
+window.CAL={bundleRulesOf:bundleRulesOf,bundleName:bundleName,isBundleProj:isBundleProj,p2:p2,ymdOf:ymdOf,today:today,dnum:dnum,addD:addD,isoWd:isoWd,isOff:isOff,holName:holName,offReason:offReason,
   wdAdd:wdAdd,wdCount:wdCount,firstWorkOnOrAfter:firstWorkOnOrAfter,nthWorkday:nthWorkday,
   ruleBase:ruleBase,rulePeriods:rulePeriods,ruleLanded:ruleLanded,ruleLastLanded:ruleLastLanded,ruleState:ruleState,ruleOfProject:ruleOfProject,
   projOf:projOf,fkOf:fkOf,parseFk:parseFk,CLOSE_STEP:CLOSE_STEP,esc:esc2,uniq:uniq,isModified:isModified,modifiedKeys:modifiedKeys,colLetter:colLetter};
@@ -3023,6 +3032,7 @@ function instances(){
 function instByKey(key){var r=null;instances().forEach(function(i){if(i.key===key)r=i;});return r;}
 function stepsForInst(inst){
   var sm=stepMap()[inst.cat]||[];
+  if(C.isBundleProj(inst.cat,inst.name)){var br=C.bundleRulesOf(inst.cat); return sm.filter(function(s){return br.some(function(r){return s.no>=r.a&&s.no<=r.b;});});}
   var m=C.ruleOfProject(inst.cat,inst.name);
   if(!m||!m.r.rng)return sm;
   return sm.filter(function(s){return s.no>=m.r.a&&s.no<=m.r.b;});
@@ -3106,11 +3116,11 @@ window.flowCyclePlan=cyclePlan;
 function planFor(inst){var r=null;cyclePlan().forEach(function(x){if(x.key===inst.key)r=x;});return r;}
 /* 開新一輪 */
 function canNewRound(inst){
-  if(!inst||!inst.ch.roundDone||inst.ch.mixed)return false;
+  if(!inst||!inst.ch.roundDone||inst.ch.mixed||inst.ch.bundle)return false;
   var m=C.ruleOfProject(inst.cat,inst.name); if(m&&!m.r.manual)return false;
   return stepsForInst(inst).length>0;
 }
-function isDateRuleInst(inst){var m=C.ruleOfProject(inst.cat,inst.name);return !!(m&&!m.r.manual);}
+function isDateRuleInst(inst){if(C.isBundleProj(inst.cat,inst.name))return true;var m=C.ruleOfProject(inst.cat,inst.name);return !!(m&&!m.r.manual);}
 function newRoundName(inst,day){return uniqueName(baseName(inst.name),day);}
 function startNewRound(inst,day,mode,name){
   if(!canNewRound(inst)||!day)return null;
@@ -3166,8 +3176,10 @@ function snapOf(t){
     done:(g!=null&&g>=100&&L.pa!=='是'&&!!L.nf)};
 }
 function excelDone(t){var x=snapOf(t);return !!(x&&x.done);}
-function prevBaseOf(cat,p){
-  var m=C.ruleOfProject(cat,p); if(!m||!m.r.ok||m.r.manual)return null;
+function prevBaseOf(cat,p,fk){
+  var m=null, f=fk?C.parseFk(fk):null;
+  if(f){var hr=(APP.rules||[]).filter(function(r){return r.ok&&r.cat===cat&&r.name===f.name;})[0]; if(hr)m={r:hr,date:f.date};}
+  if(!m)m=C.ruleOfProject(cat,p); if(!m||!m.r.ok||m.r.manual)return null;
   var list=C.rulePeriods(m.r,ad(m.date,-420),ad(m.date,-1));
   return list.length?{base:list[list.length-1],r:m.r}:null;
 }
@@ -3176,7 +3188,7 @@ function snapAnomaly(t){
   var x=snapOf(t); if(!x||!x.done||isSkipRow({nf:x.nf}))return null;
   var dd=x.fin||x.e; if(!dd)return null;
   if(dv(dd)>dv(TD()))return {kind:'future',day:dd,x:x};
-  var pb=prevBaseOf(x.cat,x.p);
+  var pb=prevBaseOf(x.cat,x.p,t._load&&t._load.fk);
   if(pb){ var mx=[x.s,x.e,x.fin].filter(Boolean).sort().slice(-1)[0];
     if(mx&&dv(mx)<dv(pb.base))return {kind:'round',x:x,prev:pb.base,to:C.projOf(pb.r,pb.base),day:mx}; }
   return null;
@@ -3242,13 +3254,13 @@ function futureDoneBoxHTML_v6(){
 }
 
 function chain(inst){
-  var T0=TD(), sm=stepsForInst(inst), inRange={}; sm.forEach(function(s){inRange[s.no]=1;});
+  var T0=TD(), sm=stepsForInst(inst), inRange={}, BUN=C.isBundleProj(inst.cat,inst.name); sm.forEach(function(s){inRange[s.no]=1;});
   var by={}, extras=[], closed=false;
   inst.tasks.forEach(function(t){
     if(t.stp===CLOSE){closed=true;extras.push(t);return;}
     if(t.stp!=null&&inRange[t.stp])(by[t.stp]=by[t.stp]||[]).push(t); else extras.push(t);
   });
-  var mixed=mixedOf(inst,sm,by);
+  var mixed=BUN?null:mixedOf(inst,sm,by);
   if(mixed)return {nodes:[],extras:[],closed:closed,pausedAll:false,roundDone:false,cur:null,mixed:mixed};   /* 只列任務，不推測、不判斷步驟完成 */
   var maxLanded=0; Object.keys(by).forEach(function(k){if(+k>maxLanded)maxLanded=+k;});
   var openTasks=inst.tasks.filter(function(t){return t.st!=='已完成'&&t.stp!==CLOSE;});
@@ -3273,6 +3285,7 @@ function chain(inst){
     }
     if(closed){nodes.push({tp:tp,tasks:[],skip:'closed',key:key});return;}
     if(kindOf(tp)==='選配'&&!OPTIN[key]){nodes.push({tp:tp,tasks:[],skip:'opt',key:key});return;}
+    if(BUN){nodes.push({tp:tp,tasks:[],plan:true,key:key});return;}        /* 每月專案：這一步這個月還沒排，等週期任務到期再排入 */
     if(tp.no<maxLanded){nodes.push({tp:tp,tasks:[],gap:true,key:key});return;}              /* 待補排：後面的步驟已經有任務 */
     if(pausedAll){nodes.push({tp:tp,tasks:[],hold:true,key:key});return;}
     var prev=null; for(var i=nodes.length-1;i>=0;i--){if(!nodes[i].skip&&!nodes[i].gap){prev=nodes[i];break;}}
@@ -3286,7 +3299,16 @@ function chain(inst){
   var extrasOpen=extras.filter(function(t){return t.st!=='已完成'&&t.stp!==CLOSE;});
   var roundDone=closed||(remaining.length===0&&extrasOpen.length===0);
   var cur=null; for(var j=0;j<nodes.length;j++){var n=nodes[j];if(n.skip||n.gap||(n.firm&&n.done))continue;cur=j;break;}
-  return {nodes:nodes,extras:extras,closed:closed,pausedAll:pausedAll,roundDone:roundDone,cur:cur,mixed:null};
+  if(BUN){
+    cur=null; for(j=0;j<nodes.length;j++)if(nodes[j].firm&&!nodes[j].done){cur=j;break;}
+    if(cur==null)for(j=0;j<nodes.length;j++)if(nodes[j].plan){cur=j;break;}
+    var ym=/^(\d{4})(\d{2})/.exec(inst.name), mo=ym?ym[1]+'-'+ym[2]:'';
+    if(!mo)inst.tasks.forEach(function(t){var f=t.fk&&C.parseFk(t.fk); if(f&&f.date.slice(0,7)>mo)mo=f.date.slice(0,7);});
+    var monthOver=!!mo&&dv(T0)>dv(ad(mo+'-01',40).slice(0,7)+'-01')-86400000;
+    var landedOpen=inst.tasks.some(function(t){return t.st!=='已完成'&&t.stp!==CLOSE&&!isSkipRow(t);});
+    roundDone=closed||(!landedOpen&&(monthOver||!nodes.some(function(x){return x.plan;})));
+  }
+  return {nodes:nodes,extras:extras,closed:closed,pausedAll:pausedAll,roundDone:roundDone,cur:cur,mixed:null,bundle:BUN};
 }
 function predSpans(){
   var out=[];
@@ -4000,6 +4022,7 @@ function flowCardHTML(inst,closable){
         +'<button type="button" data-gs="'+esc2(n.key)+'">略過這一步</button></div></li>';
       return;
     }
+    if(n.plan){h+='<li class="dim"><div class="ico">○</div><div class="mid"><div class="t1">'+n.tp.no+'. '+esc2(n.tp.name)+tplChip(n.tp)+'</div><div class="t2">這個月還沒排：週期任務到期時，在日曆的「週期預排」排入</div></div></li>';return;}
     if(n.hold){h+='<li class="dim"><div class="ico">⏸</div><div class="mid"><div class="t1">'+n.tp.no+'. '+esc2(n.tp.name)+'</div><div class="t2">暫停中，恢復後才推測</div></div></li>';return;}
     if(n.firm){
       var ic=n.done?'✓':(n.st==='暫停'?'⏸':(n.st==='等待中'?'⏳':(isCur?'●':'○')));
@@ -4043,7 +4066,7 @@ function recCardHTML(key){
     +'<button class="x" data-closecard="1">收起</button></div>'
     +'<ul class="nodes">'+sm.map(function(s,i){return '<li class="'+(i?'pd':'')+'"><div class="ico">'+(i?'○':'●')+'</div><div class="mid"><div class="t1">'+s.no+'. '+esc2(s.name)+'</div><div class="t2">'+esc2(s.kind)+(s.hrs!=null?'｜約 '+hm(s.hrs):'')+(i?'｜排入第一步後會接成推測尾巴':'｜排入時寫進任務主表')+'</div></div></li>';}).join('')+'</ul>'
     +'<div class="ft"><span style="font-size:12px;color:var(--text2)">第一步排到</span><input type="date" id="recDay" value="'+def+'" style="font:inherit;font-size:12px;padding:2px 6px;border:1px solid var(--border2);border-radius:6px">'
-    +'<button data-recland="'+esc2(key)+'">排入第一步</button><span style="font-size:11.5px;color:var(--muted)">專案名稱：'+esc2(C.projOf(r,base))+'</span></div></div>';
+    +'<button data-recland="'+esc2(key)+'">排入第一步</button><span style="font-size:11.5px;color:var(--muted)">專案名稱：'+esc2(r.bundle?C.bundleName(r,base):C.projOf(r,base))+(r.bundle?'（每月合併）':'')+'</span></div></div>';
 }
 
 /* ---------------- 全部案件 ---------------- */
@@ -4129,6 +4152,8 @@ function wire(p){
   function landFromKey(key,day){var parts=key.split('\u0001'),r=(APP.rules||[]).filter(function(x){return x.name===parts[1];})[0]; if(!r||!day)return;
     var base=parts[2], tp=firstStep(r); if(!tp)return;
     if(C.ruleLanded(r,base)){alert('「'+r.name+'」'+base+' 這一期已經排入過了。');return;}
+    if(r.bundle){var bn=C.bundleName(r,base);
+      withPastChoice({day:day,name:tp.no+'. '+tp.name,proj:bn,e:spanOf(tp,day).e},function(mode){var k=landRule(r,base,day,mode,bn); if(k){openAfter(k);refresh();}}); return;}
     var dn=(window.V9&&window.V9.defName)?window.V9.defName(r.name,day):C.projOf(r,base);
     V9ask({title:'排入「'+r.name+'」'+base+' 這一期',def:dn},function(nm){
     withPastChoice({day:day,name:tp.no+'. '+tp.name,proj:nm,e:spanOf(tp,day).e},function(mode){
@@ -4239,8 +4264,9 @@ function arrowHTML(inst,full){
     var cur=(c.cur===i), over=(k==='over'), wide=cur||over, due=n.e?md(n.e):'';
     var sub=over?('逾期・到期 '+due):(cur&&due?('到期 '+due):'');
     if(window.V17SUB){var v17s=window.V17SUB(inst,n,k,cur);if(v17s!=null)sub=v17s;}
+    if(n.plan&&cur)sub='這個月還沒排';
     var lab=wide?(n.tp.no+'　'+n.tp.name):(String(n.tp.no)+(over?' !':''));
-    var tip=n.tp.no+'. '+n.tp.name+'｜'+({done:'已完成',skip:'略過',gap:'待補排',pred:'推測',hold:'暫停中',over:'逾期',wait:(n.st||'等待中'),todo:(n.st||'未開始')}[k])+(n.e?'｜到期 '+due:'');
+    var tip=n.tp.no+'. '+n.tp.name+'｜'+({done:'已完成',skip:'略過',gap:'待補排',pred:'推測',hold:'暫停中',over:'逾期',wait:(n.st||'等待中'),todo:(n.st||'未開始')}[k]).replace(/^/,n.plan?'這個月還沒排｜':'').replace(/｜未開始$/,'')+(n.e?'｜到期 '+due:'');
     h+='<button type="button" class="v16-a k-'+k+(((n.firm&&n.st==='暫停')||n.hold)?' k-pz':'')+(cur?' cur':'')+(wide?' wide':'')+(j===0?' first':'')+'" data-v16i="'+i+'" title="'+esc2(tip)+'" aria-label="'+esc2(tip)+'">'
       +'<span class="v16-al">'+esc2(lab)+'</span>'+(wide&&sub?'<span class="v16-as">'+esc2(sub)+'</span>':'')+'</button>';
   });
@@ -4279,6 +4305,7 @@ function dashHTML(all,showAll){
   var popK=null, popH='';
   try{
     CARDMODE='dash';
+    var smalls=[];
     list.forEach(function(i){
       var I=info[i.key];
       if(!DASHF.mode[i.key])DASHF.mode[i.key]='row';
@@ -4286,8 +4313,13 @@ function dashHTML(all,showAll){
       var op=isOpenItem(i.key);
       if(op&&!popK){ popK=i.key; popH='<div class="pjitem" data-pk="'+esc2(i.key)+'">'+((!i.ch.mixed&&window.V17CARD)?window.V17CARD(i,I):flowCardHTML(i,true))+'</div>'; }
       else if(op){ DASHF.exp[i.key]=false; if(DASHF.mode[i.key]==='card')DASHF.mode[i.key]='row'; }
+      if(window.V19small&&window.V19small(i)){ smalls.push(i); return; }      /* 第 7 批：流程只有 1～2 步的收成最下面一行 */
       h+='<div class="pjitem'+(popK===i.key?' v19-popsrc':'')+'" data-pk="'+esc2(i.key)+'">'+dashRowHTML(i,I)+'</div>';
     });
+    if(smalls.length)h+='<div class="v19-small">另外 '+smalls.length+' 個小專案（流程只有 1～2 步）：'+smalls.map(function(i){
+      var ov=i.tasks.some(function(t){return t.st==='逾期';}), d=i.tasks.filter(function(t){return t.st!=='已完成'&&t.e;}).map(function(t){return t.e;}).sort()[0];
+      return '<button type="button" class="v19-smb'+(ov?' od':'')+'" data-v19sm="'+esc2(i.key)+'">'+esc2(baseName(i.name))+(d?' <small>'+(ov?'逾期 ':'')+md(d)+'</small>':'')+'</button>';
+    }).join('')+'</div>';
   }finally{ CARDMODE='cal'; CARDBADGE=''; }
   h+='</div></div>';
   if(popK)h='<div class="v19-pjpop" data-pjpop="1"><div class="v19-pjdlg" role="dialog" aria-modal="true" aria-label="專案細項"><button type="button" class="v19-pjx" data-pjclose="1" aria-label="關閉" title="關閉（Esc）">✕</button>'+popH
@@ -7975,6 +8007,7 @@ function panelHTML(inst,sel){
       body='<p class="v17-nt">後面的步驟已經排了，這一步還沒排。可以排入，或標略過。</p>';
       acts='<button type="button" class="jmp" data-jg="'+esc(n.key)+'">到日曆排入 ↗</button><button type="button" data-gs="'+esc(n.key)+'">略過這一步</button>';}
     else if(n.hold){chip='<span class="badge">暫停中</span>';dis=true;body='<p class="v17-nt">專案暫停中，恢復後才推測這一步。</p>';}
+    else if(n.plan){chip='<span class="badge v17-pr">這個月還沒排</span>';dis=true;body='<p class="v17-nt">這一步由週期任務排入：到期時在日曆的「週期預排」按排入，就會掛進這個月的專案。</p>';}
     else if(n.pred){dis=true;
       const hh=F().tplHrs(n.tp.cat,n.tp.no);
       chip='<span class="badge v17-pr">還沒排入</span><span class="mu">推測 '+mdS(n.s)+'→'+mdS(n.e)+(hh!=null?'｜約 '+hh+' 小時':'')+'</span>';
@@ -9615,6 +9648,7 @@ function logout(){
 /* ---------------- 週報信的箭頭連結：#pj=代碼.步驟號 → 登入後打開那個專案、停在那一步 ---------------- */
 function pjId(cat,p){ var s=String(cat||'')+'\u0001'+String(p||''), h=0x811c9dc5; for(var i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,0x01000193)>>>0; } return h.toString(36); }
 function readGo(){
+  if(/^#sub\b/.test(location.hash||'')){ S.go={sub:true}; try{history.replaceState(history.state,'',location.pathname+location.search);}catch(e){} return true; }
   var m=/^#pj=([0-9a-z]+)(?:\.([0-9.]+))?/.exec(location.hash||''); if(!m)return false;
   S.go={id:m[1],no:m[2]!=null?m[2]:null};
   try{history.replaceState(history.state,'',location.pathname+location.search);}catch(e){}
@@ -9622,9 +9656,10 @@ function readGo(){
 }
 function openGo(){
   var g=S.go; if(!g||!S.inSys)return; S.go=null;
+  if(g.sub){ if(window.V19SUB)window.V19SUB.open(); return; }
   var ins=[]; try{ins=window.V17F.instances();}catch(e){}
   var hit=null; ins.forEach(function(i){ if(!hit&&pjId(i.cat,i.name)===g.id)hit=i; });
-  if(!hit){ toast('找不到週報信裡的這個專案（可能已改名、結案或刪除）',5000); return; }
+  if(!hit){ toast('找不到信裡的這個專案（可能已改名、結案或刪除）',5000); return; }
   if(window.V19M&&window.V19M.isOn()){ window.V19M.openProj(hit.key,g.no); return; }
   if(window.V19PJ&&window.V19PJ.close)window.V19PJ.close();
   setView('dash');
@@ -9632,8 +9667,9 @@ function openGo(){
 }
 function goOnHome(){
   if(!S.go)return;
-  if(S.sess&&S.me&&S.me.role==='編輯'){ setTimeout(function(){ if(!S.inSys&&!S.busy)enterEdit(); },250); return; }
-  homeMsg('登入後會直接打開週報信裡點的那個專案。');
+  if(S.sess&&S.me&&S.me.role==='編輯'&&!S.go.sub){ setTimeout(function(){ if(!S.inSys&&!S.busy)enterEdit(); },250); return; }
+  if(S.sess&&S.me&&S.me.role==='檢視'){ setTimeout(function(){ if(!S.inSys&&!S.busy)enterView(); },250); return; }
+  homeMsg(S.go.sub?'登入後會打開「📬 訂閱」設定。':'登入後會直接打開信裡點的那個專案。');
 }
 
 /* ---------------- 啟動 ---------------- */
@@ -10069,6 +10105,7 @@ function paint(){ if(!M.on)return;
 function vbar(){
   var pv=mode()==='preview';
   return '<div class="m-vbar">'+IC.eye+'<b>檢視模式</b><span>'+(pv?'預覽中・意見不會送出':'只能看・可以留意見')+'</span>'
+    +'<button type="button" data-act="sub" class="m-subb" title="訂閱每日回報／週報">📬 訂閱</button>'
     +(pv?'<button type="button" data-act="swacc">換主管帳號</button><button type="button" data-act="endprev" style="margin-left:6px">結束預覽</button>':'<button type="button" data-act="logout">登出</button>')+'</div>';
 }
 function nav(){
@@ -10122,7 +10159,11 @@ function ovHTML(){
   var done=list.filter(function(x){return x.s.st==='已完成';}).sort(function(a,b){return String(b.s.d).localeCompare(String(a.s.d));});
   h+='<div class="m-list">';
   if(!open.length&&!done.length)h+='<div class="m-empty">沒有符合的專案</div>';
-  open.forEach(function(x){h+=card(x.i,x.s);});
+  var smalls=window.V19small?open.filter(function(x){return window.V19small(x.i);}):[];
+  open.forEach(function(x){ if(smalls.indexOf(x)<0)h+=card(x.i,x.s); });
+  if(smalls.length)h+='<div class="m-small">另外 '+smalls.length+' 個小專案（流程只有 1～2 步）：'+smalls.map(function(x){
+    var ov=x.s.st==='逾期', tx=String(x.s.txt||'').replace(/^(進行中|等待中|未開始) /,'');
+    return '<button type="button" class="m-smb'+(ov?' od':'')+'" data-act="card" data-pk="'+esc(x.i.key)+'">'+esc(dispName(x.i.name))+(tx?' <small>'+esc(tx)+'</small>':'')+'</button>';}).join('')+'</div>';
   if(done.length){
     if(M.tile==='done'||M.doneOpen){done.slice(0,M.tile==='done'?200:40).forEach(function(x){h+=card(x.i,x.s);});
       if(M.tile!=='done')h+='<button type="button" class="m-more" data-act="donefold">收起已完成的專案</button>';}
@@ -10213,6 +10254,7 @@ function stepBody(inst,n){
   else if(n.gap)h+='<div class="m-sub pred"><span class="t"><span>待補排（後面的步驟已經排了）</span></span></div>';
   else if(n.skip)h+='<div class="m-sub pred"><span class="t"><span>已略過</span></span></div>';
   else if(n.hold)h+='<div class="m-sub pred"><span class="t"><span>本案暫停中</span></span></div>';
+  else if(n.plan)h+='<div class="m-sub pred"><span class="t"><i class="m-dot" style="background:#C9BFB2"></i><span>這個月還沒排・週期任務到期時排入</span></span></div>';
   var ents=[]; try{ents=window.V17WR.stepEntries(ts);}catch(e){}
   var items=ents.map(function(e){return {d:(e.date||'0000-00-00')+' 00:00',e:e};});
   var nts=(M.notes||[]).filter(function(x){return x.p===inst.name;});
@@ -10626,6 +10668,7 @@ function onClick(e){
     case 'save': V().save(); break;
     case 'menu': menu(a); break;
     case 'logout': V().logout(); break;
+    case 'sub': if(window.V19SUB)window.V19SUB.open(); break;
     case 'endprev': location.reload(); break;
     case 'swacc': V().switchAcc(); break;
     case 'card': var sa=t.closest('[data-si]'); openPop(key,sa?+sa.dataset.si:null); break;
@@ -11174,6 +11217,241 @@ function openProj(p){
 window.V19jump=jumpGantt;
 
 window.V19L={start:start,wrapAI:wrapAI,svg:lantern,paint:paintLantern,_state:function(){return {kind:L.kind,p:L.p,target:L.target,min:L.min,on:!!L.el,chip:!!L.chip,text:L.lastText};}};
+})();
+</script>
+
+<style id="v19b7Css">
+/* v19 第 7 批：主管訂閱（每日回報／週報）＋小專案收成一行 */
+.v19-subw{position:fixed;inset:0;z-index:9000;background:rgba(40,32,30,.45);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
+.v19-sub{position:relative;box-sizing:border-box;background:#FFFDF8;color:#393130;border-radius:22px;box-shadow:0 18px 60px rgba(40,24,20,.28);width:min(1100px,100%);max-height:calc(100dvh - 32px);overflow:auto;padding:22px 22px 20px;font-size:14px;line-height:1.5}
+.v19-sub .sb-hd{padding-right:40px}
+.v19-sub .sb-hd h2{margin:0;font-size:20px;color:#85372F;letter-spacing:.04em}
+.v19-sub .sb-hd p{margin:6px 0 0;font-size:13px;color:#726963}
+.v19-sub .sb-cols{display:grid;grid-template-columns:minmax(300px,390px) minmax(0,1fr);gap:20px;margin-top:16px;align-items:start}
+.v19-sub .sb-sc{border:1.5px solid #E8DDCE;border-radius:16px;padding:14px 15px 13px;margin-bottom:12px;background:#fff;transition:border-color .15s,box-shadow .15s}
+.v19-sub .sb-sc.sb-sel{border-color:#B9776D;box-shadow:0 0 0 3px rgba(156,68,58,.08)}
+.v19-sub .sb-sc .sb-top{display:flex;align-items:center;gap:8px}
+.v19-sub .sb-sc .sb-top b{font-size:16px;letter-spacing:.05em}
+.v19-sub .sb-sc .sb-ok{color:#3F7A55;font-size:12.5px;font-weight:700}
+.v19-sub .sb-sc .sb-no{color:#A89F94;font-size:12.5px}
+.v19-sub .sb-when{margin:6px 0 0;font-size:14.5px;font-weight:700;color:#2F6363}
+.v19-sub .sb-what{margin:3px 0 0;font-size:13px;color:#726963}
+.v19-sub .sb-nx{margin:4px 0 0;font-size:12.5px;color:#3F7A55}
+.v19-sub .sb-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:11px}
+html[data-theme] .v19-subw button{font:inherit;cursor:pointer;margin:0;box-shadow:none;text-transform:none;letter-spacing:normal;min-height:0}
+html[data-theme] .v19-subw button.sb-pri{background:#9C443A;color:#fff;border:0;border-radius:18px;padding:8px 16px;font-weight:700;font-size:13.5px}
+html[data-theme] .v19-subw button.sb-pri:hover{background:#86372F}
+html[data-theme] .v19-subw button.sb-mute{background:#F2ECE3;color:#6D645C;border:0;border-radius:18px;padding:8px 14px;font-size:13px}
+html[data-theme] .v19-subw button.sb-lnk{background:none;border:0;color:#85372F;padding:6px 4px;font-size:13px}
+html[data-theme] .v19-subw button.sb-lnk.sb-cur{color:#2F6363;font-weight:700;cursor:default}
+html[data-theme] .v19-subw button:disabled{opacity:.55;cursor:default}
+.v19-sub .sb-cus{margin-top:12px;padding-top:12px;border-top:1px dashed #E3D8C8}
+.v19-sub .sb-f{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.v19-sub .sb-f.sb-col{align-items:flex-start;flex-direction:column;gap:2px}
+.v19-sub .sb-l{font-size:12.5px;color:#8C8078;min-width:30px}
+.v19-sub .sb-wds{display:flex;gap:5px;flex-wrap:wrap}
+html[data-theme] .v19-subw button.sb-wd{width:34px;height:34px;border-radius:17px;border:1.5px solid #E3D8C8;background:#fff;color:#393130;padding:0;font-size:13.5px}
+html[data-theme] .v19-subw button.sb-wd.sb-on{background:#2F6363;color:#fff;border-color:#2F6363;font-weight:700}
+.v19-sub select{font:inherit;font-size:14px;padding:6px 10px;border-radius:10px;border:1.5px solid #E3D8C8;background:#fff;color:#393130}
+.v19-sub .sb-h{font-size:12px;color:#A89F94;line-height:1.5}
+.v19-sub .sb-ck{display:flex;gap:9px;align-items:flex-start;padding:6px 0;cursor:pointer}
+.v19-sub .sb-ck input{margin-top:3px;width:16px;height:16px;accent-color:#2F6363;flex:none}
+.v19-sub .sb-ck b{font-weight:600;font-size:13.5px}
+.v19-sub .sb-ck small{display:block;font-size:12px;color:#A89F94}
+.v19-sub .sb-pvh{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.v19-sub .sb-pvt{font-size:13px;font-weight:700;color:#85372F;letter-spacing:.1em}
+.v19-sub .sb-meta{font-size:12.5px;color:#726963;margin-top:3px;line-height:1.6;word-break:break-all}
+.v19-sub .sb-pvbox{position:relative;margin-top:10px;border:1px solid #E8DDCE;border-radius:14px;overflow:hidden;background:#F6F0E6;height:min(620px,calc(100dvh - 270px));min-height:400px}
+.v19-sub .sb-pvbox iframe{width:100%;height:100%;border:0;display:block;background:#F6F0E6}
+.v19-sub .sb-pvld{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(246,240,230,.78);font-size:13px;color:#726963}
+.v19-sub .sb-pvbox.sb-ld .sb-pvld{display:flex}
+.v19-sub .sb-pvft{display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
+.v19-sub .sb-pvft .sb-msg{font-size:12.5px;color:#3F7A55}
+.v19-sub .sb-pvft .sb-msg.sb-err{color:#B43E32}
+.v19-sub .v19-subld{padding:40px 10px;text-align:center;color:#726963}
+html[data-theme] .v19-subw button.v19-subx{position:absolute;top:12px;right:12px;width:34px;height:34px;border-radius:17px;border:0;background:#F2ECE3;color:#6D645C;font-size:15px;padding:0}
+.v19-sub .sb-jump{display:none}
+@media (max-width:820px){
+  .v19-subw{padding:0;align-items:stretch}
+  .v19-sub{border-radius:0;max-height:none;height:100dvh;width:100%;padding:18px 14px 24px}
+  .v19-sub .sb-cols{grid-template-columns:minmax(0,1fr);gap:8px}
+  .v19-sub .sb-pvbox{height:72dvh;min-height:380px}
+  .v19-sub .sb-jump{display:inline-block}
+}
+/* 小專案（流程只有 1～2 步）收成一行：電腦版專案總覽、手機版專案卡清單 */
+.v19-small,.m-small{margin:12px 2px 4px;font-size:12.5px;color:#8C8078;line-height:2}
+html[data-theme] .v19-small .v19-smb,html[data-theme] .m-small .m-smb{display:inline-block;background:#F4EFE7;border:1px solid #E6DDD0;color:#5E566E;border-radius:14px;padding:1px 10px;margin:0 6px 4px 0;font:inherit;font-size:12.5px;cursor:pointer;min-height:0;box-shadow:none;text-transform:none}
+html[data-theme] .v19-small .v19-smb.od,html[data-theme] .m-small .m-smb.od{color:#B43E32;border-color:#EBC4BE;background:#FBEEEC;font-weight:700}
+.v19-small .v19-smb small,.m-small .m-smb small{font-size:11.5px;opacity:.85}
+</style>
+<script id="v19b7">
+(function(){
+var V=function(){return window.V19;}, P=null, WD='一二三四五六日', KN={daily:'每日回報',weekly:'週報'};
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function md(s){return (+s.slice(5,7))+'/'+(+s.slice(8,10));}
+function wdOf(s){return '日一二三四五六'.charAt(new Date(s.slice(0,10)+'T12:00:00Z').getUTCDay());}
+function nextTxt(n){return n?md(n)+'（'+wdOf(n)+'）'+n.slice(11)+' 左右':'';}
+function desc(k,c){return k==='daily'?'每個工作天 '+c.time:'每週'+WD.charAt(c.wd-1)+' '+c.time;}
+function norm(k,c){return k==='daily'?{time:c.time}:{wd:+c.wd,time:c.time,back:!!c.back,fwd:!!c.fwd,arrows:!!c.arrows};}
+function saved(k){var s=P.st[k];return norm(k,Object.assign({},P.st.def[k],s?s.cfg:{}));}
+function dirty(k){return JSON.stringify(norm(k,P.cfg[k]))!==JSON.stringify(saved(k));}
+function what(k,c){
+  if(k==='daily')return P.owner+'整理好的今日待辦：已逾期／今日到期／進行中';
+  var a=[]; if(c.back)a.push('前 7 天做完了什麼'); if(c.arrows)a.push('專案進度箭頭'); if(c.fwd)a.push('後 7 天預計完成'); return a.join('＋');
+}
+function toast(t){try{V().toast(t);}catch(e){}}
+
+function open(){
+  close();
+  var w=document.createElement('div'); w.className='v19-back v19-subw';
+  w.innerHTML='<div class="v19-sub" role="dialog" aria-modal="true" aria-label="訂閱工作進度信"><button type="button" class="v19-subx" data-sa="x" aria-label="關閉" title="關閉（Esc）">✕</button><div class="v19-subld">讀取訂閱設定中…</div></div>';
+  document.body.appendChild(w);
+  P={w:w,kind:'weekly',cus:{daily:false,weekly:false},cfg:null,st:null,pv:{},seq:0};
+  w.addEventListener('click',onClick); w.addEventListener('change',onChange);
+  w.addEventListener('mousedown',function(e){if(e.target===w)close();});
+  document.addEventListener('keydown',onKey,true);
+  V().api('subGet').then(function(r){ if(!P||P.w!==w)return; if(!r||!r.ok){fail(r);return;} first(r.sub); })
+    .catch(function(e){ if(P&&P.w===w)fail(null,e); });
+}
+function fail(r,e){ var b=P&&P.w.querySelector('.v19-subld'); if(b)b.innerHTML='讀不到訂閱設定：'+esc(r?V().errText(r):(e&&e.message||'連線失敗'))+'<br><button type="button" class="sb-mute" data-sa="retry" style="margin-top:12px">再試一次</button>'; }
+function first(st){
+  P.st=st; P.owner=st.owner||'擁有者';
+  P.cfg={daily:Object.assign({},st.def.daily,st.daily?st.daily.cfg:{}),weekly:Object.assign({},st.def.weekly,st.weekly?st.weekly.cfg:{})};
+  if(st.daily&&st.daily.on&&!(st.weekly&&st.weekly.on))P.kind='daily';
+  shell(); paint(); preview();
+}
+function shell(){
+  var can=P.st.canSub;
+  P.w.querySelector('.v19-sub').innerHTML='<button type="button" class="v19-subx" data-sa="x" aria-label="關閉" title="關閉（Esc）">✕</button>'
+    +'<div class="sb-hd"><h2>📬 訂閱工作進度信</h2><p>'+(can?'信只會寄到 <b>'+esc(P.st.email)+'</b>，其他主管看不到你有沒有訂閱。按一下就訂好；想換時間或內容，點「自訂」。'
+      :'你正在預覽主管看到的畫面：可以看信件預覽、試寄給自己；要訂閱請用主管帳號登入。')+'</p></div>'
+    +'<div class="sb-cols"><div class="sb-opts"></div>'
+    +'<div class="sb-pv"><div class="sb-pvh"><div><div class="sb-pvt"></div><div class="sb-meta"></div></div></div>'
+    +'<div class="sb-pvbox sb-ld"><iframe title="信件預覽" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe><div class="sb-pvld">產生預覽中…</div></div>'
+    +'<div class="sb-pvft"><button type="button" class="sb-mute" data-sa="test">寄一封試寄給我</button><span class="sb-msg" role="status"></span></div></div></div>';
+}
+function card(k){
+  var s=P.st[k], on=!!(s&&s.on), c=P.cfg[k], d=dirty(k), can=P.st.canSub, sel=P.kind===k;
+  var h='<section class="sb-sc'+(sel?' sb-sel':'')+'" data-k="'+k+'">'
+    +'<div class="sb-top"><b>'+KN[k]+'</b>'+(on?'<span class="sb-ok">✓ 已訂閱</span>':'<span class="sb-no">未訂閱</span>')+'</div>'
+    +'<p class="sb-when">'+esc(desc(k,c))+' 左右'+(k==='daily'?'<span style="font-weight:400;color:#8C8078;font-size:12.5px">・週末、國定假日不寄</span>':'')+'</p>'
+    +'<p class="sb-what">'+esc(what(k,c))+'</p>'
+    +(on&&s.next&&!d?'<p class="sb-nx">下一封：'+esc(nextTxt(s.next))+'</p>':'')
+    +'<div class="sb-row">';
+  if(can){
+    if(on)h+=(d?'<button type="button" class="sb-pri" data-sa="save">儲存設定</button>':'')+'<button type="button" class="sb-mute" data-sa="off">取消訂閱</button>';
+    else h+='<button type="button" class="sb-pri" data-sa="on">'+(d?'用這個設定訂閱':'一鍵訂閱')+'</button>';
+  }
+  h+='<button type="button" class="sb-lnk" data-sa="cus" aria-expanded="'+P.cus[k]+'">自訂時間與內容 '+(P.cus[k]?'▴':'▾')+'</button>'
+    +(sel?'<button type="button" class="sb-lnk sb-cur sb-jump" data-sa="jump">看預覽 ↓</button>':'<button type="button" class="sb-lnk" data-sa="pv">預覽 ›</button>')+'</div>';
+  if(P.cus[k]){
+    h+='<div class="sb-cus">';
+    if(k==='weekly')h+='<div class="sb-f"><span class="sb-l">星期</span><div class="sb-wds" role="radiogroup" aria-label="星期">'+[1,2,3,4,5,6,7].map(function(i){
+      return '<button type="button" role="radio" aria-checked="'+(c.wd===i)+'" class="sb-wd'+(c.wd===i?' sb-on':'')+'" data-wd="'+i+'">'+WD.charAt(i-1)+'</button>';}).join('')+'</div></div>';
+    h+='<div class="sb-f"><span class="sb-l">時間</span><select data-f="time" data-k="'+k+'" aria-label="時間">'+P.st.times.map(function(t){return '<option'+(t===c.time?' selected':'')+'>'+t+'</option>';}).join('')+'</select>'
+      +'<span class="sb-h">最早 10:30：'+esc(P.owner)+'早上會先整理好進度</span></div>';
+    if(k==='weekly')h+='<div class="sb-f sb-col"><span class="sb-l">內容</span>'
+      +ck('back','前 7 天做完了什麼','完成的子任務＋寫的工作回報',c.back)
+      +ck('arrows','專案進度箭頭總覽','每個專案走到第幾步、哪裡逾期，點了能打開系統',c.arrows)
+      +ck('fwd','後 7 天預計完成','接下來一週要交的子任務',c.fwd)+'</div>';
+    else h+='<p class="sb-h" style="margin:0">內容跟'+esc(P.owner)+'每天早上收到的今日待辦一樣：已逾期／今日到期／進行中三張字卡，點最上面的格子能跳到那一張。</p>';
+    h+='</div>';
+  }
+  return h+'</section>';
+}
+function ck(f,t,s,v){return '<label class="sb-ck"><input type="checkbox" data-f="'+f+'" data-k="weekly"'+(v?' checked':'')+'><span><b>'+t+'</b><small>'+s+'</small></span></label>';}
+function paint(){
+  if(!P||!P.st)return;
+  P.w.querySelector('.sb-opts').innerHTML=card('weekly')+card('daily');
+  P.w.querySelector('.sb-pvt').textContent='預覽：'+KN[P.kind]+'（用'+P.owner+'現在的資料）';
+}
+function preview(){
+  if(!P||!P.st)return;
+  clearTimeout(P.pt);
+  var box=P.w.querySelector('.sb-pvbox'); box.classList.add('sb-ld');
+  P.pt=setTimeout(function(){
+    if(!P)return;
+    var k=P.kind, c=norm(k,P.cfg[k]), key=k+JSON.stringify(c), seq=++P.seq;
+    var show=function(r){
+      if(!P||seq!==P.seq)return;
+      var html=String(r.html).replace(/<head>/i,'<head><base target="_blank">');
+      /* 每次換一個新的 iframe：直接改 srcdoc 會在瀏覽器上一頁的紀錄多一筆，手機按返回會先退預覽、關不掉面板 */
+      var old=P.w.querySelector('.sb-pvbox iframe'), fr=document.createElement('iframe');
+      fr.title='信件預覽'; fr.setAttribute('sandbox','allow-popups allow-popups-to-escape-sandbox'); fr.srcdoc=html;
+      old.parentNode.replaceChild(fr,old);
+      var s=P.st[k], on=!!(s&&s.on)&&!dirty(k);
+      P.w.querySelector('.sb-meta').innerHTML='主旨：'+esc(r.subject)+'<br>'+(on?'下一封：':(P.st.canSub?'這樣設定的話，第一封：':'這樣設定的話：'))+esc(nextTxt(on?s.next:r.next)||r.desc);
+      box.classList.remove('sb-ld');
+    };
+    if(P.pv[key]){show(P.pv[key]);return;}
+    V().api('subPreview',{kind:k,cfg:c}).then(function(r){
+      if(!P||seq!==P.seq)return;
+      if(!r||!r.ok){ P.w.querySelector('.sb-meta').textContent='預覽沒有成功：'+V().errText(r); box.classList.remove('sb-ld'); return; }
+      P.pv[key]=r; show(r);
+    }).catch(function(e){ if(P&&seq===P.seq){P.w.querySelector('.sb-meta').textContent='預覽沒有成功：'+(e.message||e); box.classList.remove('sb-ld');} });
+  },300);
+}
+function setKind(k){ if(P.kind!==k){P.kind=k; paint(); preview();} }
+function sub(k,on,btn){
+  if(btn)btn.disabled=true;
+  V().api('subSet',{kind:k,on:on,cfg:norm(k,P.cfg[k])}).then(function(r){
+    if(!P)return;
+    if(!r||!r.ok){ if(btn)btn.disabled=false; toast(r&&r.err==='sub_owner'?'擁有者不用訂閱：你本來就會收到每日信和週報信':'沒有成功：'+V().errText(r)); return; }
+    P.st=r.sub; var s=r.sub[k];
+    P.cfg[k]=Object.assign({},r.sub.def[k],s?s.cfg:{});
+    P.kind=k; P.cus[k]=false; paint(); preview();
+    toast(on?('已訂閱'+KN[k]+'：'+(s?s.desc:'')+'。下一封 '+nextTxt(s&&s.next)):('已取消'+KN[k]+'，之後不會再寄'));
+  }).catch(function(e){ if(btn)btn.disabled=false; toast('連線失敗：'+(e.message||e)); });
+}
+function test(btn){
+  var m=P.w.querySelector('.sb-pvft .sb-msg'); btn.disabled=true; m.className='sb-msg'; m.textContent='寄送中…';
+  V().api('subTest',{kind:P.kind,cfg:norm(P.kind,P.cfg[P.kind])}).then(function(r){
+    btn.disabled=false; if(!P)return;
+    if(r&&r.ok){m.textContent='已寄到 '+r.to+'，大約 1 分鐘內會收到（主旨開頭是「試寄」）';return;}
+    m.className='sb-msg sb-err'; m.textContent=r&&r.err==='sub_limit'?'一小時最多試寄 5 封，晚一點再試':'沒有成功：'+V().errText(r);
+  }).catch(function(e){ btn.disabled=false; m.className='sb-msg sb-err'; m.textContent='連線失敗：'+(e.message||e); });
+}
+function onClick(e){
+  var b=e.target.closest('[data-sa],[data-wd]'); if(!b||!P)return;
+  if(b.dataset.wd){ P.cfg.weekly.wd=+b.dataset.wd; setKind('weekly'); paint(); preview(); return; }
+  var a=b.dataset.sa, sc=b.closest('[data-k]'), k=sc?sc.dataset.k:P.kind;
+  if(a==='x'){close();return;}
+  if(a==='retry'){close();open();return;}
+  if(a==='cus'){P.cus[k]=!P.cus[k]; if(P.cus[k])P.kind=k; paint(); preview(); return;}
+  if(a==='pv'){setKind(k);return;}
+  if(a==='jump'){var pv=P.w.querySelector('.sb-pv'); if(pv&&pv.scrollIntoView)pv.scrollIntoView({behavior:'smooth',block:'start'}); return;}
+  if(a==='on'||a==='save'){sub(k,true,b);return;}
+  if(a==='off'){sub(k,false,b);return;}
+  if(a==='test'){test(b);return;}
+}
+function onChange(e){
+  var x=e.target; if(!P||!x.dataset||!x.dataset.f)return;
+  var k=x.dataset.k||P.kind;
+  if(x.dataset.f==='time')P.cfg[k].time=x.value;
+  else{
+    P.cfg.weekly[x.dataset.f]=x.checked;
+    if(!P.cfg.weekly.back&&!P.cfg.weekly.fwd&&!P.cfg.weekly.arrows){P.cfg.weekly[x.dataset.f]=true; x.checked=true; toast('至少要留一段內容');}
+  }
+  P.kind=k; paint(); preview();
+  var again=P.w.querySelector('[data-k="'+k+'"] [data-f="'+x.dataset.f+'"]'); if(again)try{again.focus();}catch(err){}
+}
+function onKey(e){ if(e.key==='Escape'&&P){ e.stopPropagation(); e.preventDefault(); close(); } }
+function close(){
+  if(!P)return false;
+  clearTimeout(P.pt); if(P.w.parentNode)P.w.parentNode.removeChild(P.w);
+  document.removeEventListener('keydown',onKey,true); P=null; return true;
+}
+/* 流程只有 1～2 步的專案：不畫成一列／一張卡，收成最下面一行 */
+window.V19small=function(inst){
+  var c=inst&&inst.ch; if(!c||c.mixed||!c.nodes)return false;
+  var n=c.nodes.filter(function(x){return x.skip!=='opt'&&x.skip!=='closed';}).length;
+  return n>=1&&n<=2;
+};
+document.addEventListener('click',function(e){
+  var b=e.target.closest&&e.target.closest('[data-v19sm]'); if(!b)return;
+  e.preventDefault(); if(window.V19PJ&&window.V19PJ.open)window.V19PJ.open(b.dataset.v19sm);
+});
+window.V19SUB={open:open,close:close,isOpen:function(){return !!P;}};
 })();
 </script>
 
