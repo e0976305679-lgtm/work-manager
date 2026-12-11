@@ -11292,12 +11292,12 @@ function md(s){return (+s.slice(5,7))+'/'+(+s.slice(8,10));}
 function wdOf(s){return '日一二三四五六'.charAt(new Date(s.slice(0,10)+'T12:00:00Z').getUTCDay());}
 function nextTxt(n){return n?md(n)+'（'+wdOf(n)+'）'+n.slice(11)+' 左右':'';}
 function desc(k,c){return k==='daily'?'每個工作天 '+c.time:'每週'+WD.charAt(c.wd-1)+' '+c.time;}
-function norm(k,c){return k==='daily'?{time:c.time}:{wd:+c.wd,time:c.time,back:!!c.back,fwd:!!c.fwd,arrows:!!c.arrows};}
+function norm(k,c){return k==='daily'?{time:c.time}:{wd:+c.wd,time:c.time,below:c.below==='fwd'?'fwd':'back'};}
 function saved(k){var s=P.st[k];return norm(k,Object.assign({},P.st.def[k],s?s.cfg:{}));}
 function dirty(k){return JSON.stringify(norm(k,P.cfg[k]))!==JSON.stringify(saved(k));}
 function what(k,c){
   if(k==='daily')return P.owner+'整理好的今日待辦：已逾期／今日到期／進行中';
-  var a=[]; if(c.back)a.push('前 7 天做完了什麼'); if(c.arrows)a.push('專案進度箭頭'); if(c.fwd)a.push('後 7 天預計完成'); return a.join('＋');
+  return '專案進度箭頭＋'+(c.below==='fwd'?'下週預計待辦':'前 7 天已完成');
 }
 function toast(t){try{V().toast(t);}catch(e){}}
 
@@ -11350,16 +11350,16 @@ function card(k){
       return '<button type="button" role="radio" aria-checked="'+(c.wd===i)+'" class="sb-wd'+(c.wd===i?' sb-on':'')+'" data-wd="'+i+'">'+WD.charAt(i-1)+'</button>';}).join('')+'</div></div>';
     h+='<div class="sb-f"><span class="sb-l">時間</span><select data-f="time" data-k="'+k+'" aria-label="時間">'+P.st.times.map(function(t){return '<option'+(t===c.time?' selected':'')+'>'+t+'</option>';}).join('')+'</select>'
       +'<span class="sb-h">最早 10:30：'+esc(P.owner)+'早上會先整理好進度</span></div>';
-    if(k==='weekly')h+='<div class="sb-f sb-col"><span class="sb-l">內容</span>'
-      +ck('back','前 7 天做完了什麼','完成的子任務＋寫的工作回報',c.back)
-      +ck('arrows','專案進度箭頭總覽','每個專案走到第幾步、哪裡逾期，點了能打開系統',c.arrows)
-      +ck('fwd','後 7 天預計完成','接下來一週要交的子任務',c.fwd)+'</div>';
+    if(k==='weekly')h+='<div class="sb-f sb-col" role="radiogroup" aria-label="箭頭下面放哪一段"><span class="sb-l">內容</span>'
+      +'<span class="sb-h">專案進度箭頭固定在最上面（跟'+esc(P.owner)+'自己的週報一樣），下面放：</span>'
+      +rd('back','前 7 天已完成','完成的子任務＋寫的工作回報（預設）',c.below!=='fwd')
+      +rd('fwd','下週預計待辦','接下來 7 天要交的子任務',c.below==='fwd')+'</div>';
     else h+='<p class="sb-h" style="margin:0">內容跟'+esc(P.owner)+'每天早上收到的今日待辦一樣：已逾期／今日到期／進行中三張字卡，點最上面的格子能跳到那一張。</p>';
     h+='</div>';
   }
   return h+'</section>';
 }
-function ck(f,t,s,v){return '<label class="sb-ck"><input type="checkbox" data-f="'+f+'" data-k="weekly"'+(v?' checked':'')+'><span><b>'+t+'</b><small>'+s+'</small></span></label>';}
+function rd(v,t,s,on){return '<label class="sb-ck"><input type="radio" name="sb-below" data-f="below" data-k="weekly" value="'+v+'"'+(on?' checked':'')+'><span><b>'+t+'</b><small>'+s+'</small></span></label>';}
 function paint(){
   if(!P||!P.st)return;
   P.w.querySelector('.sb-opts').innerHTML=card('weekly')+card('daily');
@@ -11428,12 +11428,9 @@ function onChange(e){
   var x=e.target; if(!P||!x.dataset||!x.dataset.f)return;
   var k=x.dataset.k||P.kind;
   if(x.dataset.f==='time')P.cfg[k].time=x.value;
-  else{
-    P.cfg.weekly[x.dataset.f]=x.checked;
-    if(!P.cfg.weekly.back&&!P.cfg.weekly.fwd&&!P.cfg.weekly.arrows){P.cfg.weekly[x.dataset.f]=true; x.checked=true; toast('至少要留一段內容');}
-  }
+  else if(x.dataset.f==='below'&&x.checked)P.cfg.weekly.below=x.value==='fwd'?'fwd':'back';
   P.kind=k; paint(); preview();
-  var again=P.w.querySelector('[data-k="'+k+'"] [data-f="'+x.dataset.f+'"]'); if(again)try{again.focus();}catch(err){}
+  var again=P.w.querySelector('[data-k="'+k+'"] [data-f="'+x.dataset.f+'"]'+(x.dataset.f==='below'?'[value="'+x.value+'"]':'')); if(again)try{again.focus();}catch(err){}
 }
 function onKey(e){ if(e.key==='Escape'&&P){ e.stopPropagation(); e.preventDefault(); close(); } }
 function close(){
