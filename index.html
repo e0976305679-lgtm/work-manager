@@ -10777,14 +10777,19 @@ html[data-theme] #desk .v19-split button.ed,html[data-theme] #desk .v19-split bu
 html[data-theme] #desk .v19-split button.vw,html[data-theme] #desk .v19-split button.vw:not(:disabled):hover{clip-path:polygon(58% 0,100% 0,100% 100%,50% 100%);padding:0 8% 0 0;justify-content:center;align-items:flex-end}
 #desk .v19-split b{font-size:1em;font-weight:700;letter-spacing:.14em;line-height:1.2;white-space:nowrap}
 #desk .v19-split small,#desk .v19-split .v19-edsub{display:none!important}
-/* 2. 電腦版封面：填滿視窗、不捲動；插圖裁上下或左邊（男孩和小動物一定留著），右邊面板整塊放得下 */
+/* 2. 電腦版封面：填滿視窗、不捲動。插圖用使用者的動畫（5:4，放在 iframe），依視窗比例算位置和大小（見下方 layoutHall）；
+      右邊面板整塊放得下。沒有動畫時（減少動態效果、離線檔），靜態插圖對齊到同一個位置。 */
 @media (min-width:1001px){
   body.v15-home #post{min-height:0}
-  body.v15-home #hall{aspect-ratio:auto;height:100vh;height:100dvh}
-  body.v15-home #hall .scn{background-size:cover!important;background-position:28% 50%!important}
-  body.v15-home #desk{left:auto;right:0;width:max(34%,430px);top:0;bottom:0;padding:3.2vh 2.2%;
-    background:linear-gradient(90deg,rgba(252,246,236,0) 0,var(--bg) 7%)}
+  body.v15-home #hall{aspect-ratio:auto;height:100vh;height:100dvh;background:#FDF6EB}
+  body.v15-home #desk{left:auto;right:0;width:max(34%,430px);top:0;bottom:0;padding:3.2vh 2.2%;z-index:2;
+    background:linear-gradient(90deg,rgba(253,246,235,0) 0,#FDF6EB 7%)}
+  body.v15-home #hall .v19-anim{position:absolute;z-index:1;border:0;display:block;margin:0;padding:0;background:transparent;opacity:0;transition:opacity .6s ease}
+  body.v15-home #hall .v19-anim.on{opacity:1}
+  body.v15-home #hall.v19-lb .v19-anim{-webkit-mask-image:linear-gradient(transparent,#000 5%,#000 95%,transparent);mask-image:linear-gradient(transparent,#000 5%,#000 95%,transparent)}
 }
+#hall .v19-anim{display:none}
+@media (min-width:1001px){ body.v15-home #hall .v19-anim{display:block} }
 #desk>.v19-fit{display:flex;flex-direction:column;align-items:center;width:100%;transform-origin:50% 50%}
 /* 手機版封面：不放插圖，logo 縮小，內容垂直置中、一個畫面 */
 @media (max-width:760px){
@@ -10894,6 +10899,55 @@ window.addEventListener('resize',fitSoon);
 var fitTries=0, fitIv=setInterval(function(){ if(document.getElementById('desk')&&document.querySelector('.v19-split')){fitDesk();clearInterval(fitIv);} else if(++fitTries>60)clearInterval(fitIv); },150);
 document.addEventListener('click',function(e){ if(e.target.closest&&e.target.closest('#desk'))fitSoon(); },true);
 window.V19fit=fitDesk;
+
+/* ---------- 封面插圖：使用者的三支動畫（狐／虎／兔），5:4，放在 iframe 裡（只有電腦版） ----------
+   版面：面板固定在右邊（寬 max(34%,430px)），插圖高度＝視窗高，放在左邊；
+   - 視窗比較寬：插圖放大一點（最多 1.12 倍，上下各裁不到 5%），不讓中間留太多空白
+   - 視窗比較窄：先把插圖左邊裁掉最多 5%，還不夠就整張縮小、上下留米色並淡出
+   插圖右側本來就是米色波浪邊，面板左側 7% 是透明漸層，所以接得起來 */
+var ANIM={fox:{src:'anim/fox.html',crop:[11,4,1104,884],full:[1672,941]},
+          tiger:{src:'anim/tiger.html',crop:[6,2,1115,892],full:[1672,941]},
+          rabbit:{src:'anim/rabbit.html',crop:[7,1,1114,892],full:[1671,941]}};
+var AR=1.25, PAINT=0.87, CUT=0.05, GROW=1.12;
+function rectFor(W,H){
+  var panel=Math.max(0.34*W,430), avail=W-panel*0.93, ih=H, iw=AR*ih, need=iw*PAINT;
+  if(need<avail){ var f=Math.min(avail/need,GROW); ih=H*f; iw=AR*ih; need=iw*PAINT; }
+  var x=0, y=(H-ih)/2;
+  if(need>avail){ var sh=Math.min(need-avail,iw*CUT); x=-sh;
+    if(need-sh>avail){ iw=avail/(PAINT-CUT); ih=iw/AR; x=-iw*CUT; y=(H-ih)/2; } }
+  return {x:x,y:y,w:iw,h:ih,lb:ih<H-1};
+}
+var FR=null, FRK=null, FROK={};
+function rmo(){try{return matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){return false;}}
+function hallOn(){ return document.body.classList.contains('v15-home')&&window.innerWidth>1000; }
+function layoutHall(){
+  var hall=document.getElementById('hall'); if(!hall)return;
+  var scns=hall.querySelectorAll('.scn');
+  if(!hallOn()){ scns.forEach(function(s){s.style.backgroundSize='';s.style.backgroundPosition='';}); dropFrame(); hall.classList.remove('v19-lb'); return; }
+  var W=hall.clientWidth, H=hall.clientHeight, r=rectFor(W,H);
+  hall.classList.toggle('v19-lb',r.lb);
+  scns.forEach(function(s){ var a=ANIM[s.dataset.k]; if(!a)return; var k=r.w/a.crop[2];
+    s.style.backgroundSize=(a.full[0]*k).toFixed(1)+'px '+(a.full[1]*k).toFixed(1)+'px';
+    s.style.backgroundPosition=(r.x-a.crop[0]*k).toFixed(1)+'px '+(r.y-a.crop[1]*k).toFixed(1)+'px'; });
+  var k=document.documentElement.dataset.theme||'fox';
+  if(rmo()||location.protocol==='file:'||!ANIM[k]){ dropFrame(); return; }
+  if(!FR){ FR=document.createElement('iframe'); FR.className='v19-anim'; FR.title='封面插圖（點一下有互動）';
+    FR.setAttribute('scrolling','no'); FR.addEventListener('load',function(){ var me=FR; setTimeout(function(){ if(me&&me.getAttribute('src'))me.classList.add('on'); },150); });
+    hall.insertBefore(FR,document.getElementById('desk')); }
+  FR.style.left=r.x.toFixed(1)+'px'; FR.style.top=r.y.toFixed(1)+'px'; FR.style.width=r.w.toFixed(1)+'px'; FR.style.height=r.h.toFixed(1)+'px';
+  if(FRK!==k){ FRK=k; FR.classList.remove('on'); var src=ANIM[k].src, me=FR;
+    var go=function(){ if(FR===me&&FRK===k)setTimeout(function(){ if(FR===me&&FRK===k)me.setAttribute('src',src); },FR.getAttribute('src')?300:0); };
+    if(FROK[src])go(); else fetch(src,{method:'HEAD',cache:'no-store'}).then(function(x){ if(x.ok){FROK[src]=1;go();} }).catch(function(){}); }
+}
+function dropFrame(){ if(FR){FR.remove();FR=null;FRK=null;} }
+var lhT=null; function layoutSoon(){clearTimeout(lhT);lhT=setTimeout(layoutHall,60);}
+window.addEventListener('resize',layoutSoon);
+new MutationObserver(layoutSoon).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+(function(){ var bo=function(){ new MutationObserver(layoutSoon).observe(document.body,{attributes:true,attributeFilter:['class']}); layoutSoon(); };
+  if(document.body)bo(); else document.addEventListener('DOMContentLoaded',bo); })();
+var lhTries=0, lhIv=setInterval(function(){ if(document.getElementById('hall')){layoutHall();clearInterval(lhIv);} else if(++lhTries>60)clearInterval(lhIv); },150);
+window.V19hall={layout:layoutHall,rect:rectFor};
+
 
 /* ---------- 燈籠 SVG（照參考圖重描；線條淡金，火焰依進度填滿） ---------- */
 var LID=0;
