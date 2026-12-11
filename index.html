@@ -4298,7 +4298,14 @@ function rerenderDash(){ if(window.renderDash)window.renderDash(); }
 window.V19PJ={close:function(){ var ch=false;
     Object.keys(DASHF.exp).forEach(function(k){ if(isOpenItem(k)){DASHF.exp[k]=false;ch=true;} });
     Object.keys(DASHF.mode).forEach(function(k){ if(DASHF.mode[k]==='card'){DASHF.mode[k]='row';ch=true;} });
-    if(ch)rerenderDash(); return ch; }};
+    if(ch)rerenderDash(); return ch; },
+  /* 週報信的箭頭連結：打開這個專案的置中視窗，停在第 no 步 */
+  open:function(key,no){ var inst=instByKey(key); if(!inst)return false;
+    Object.keys(DASHF.exp).forEach(function(k){DASHF.exp[k]=false;});
+    Object.keys(DASHF.mode).forEach(function(k){if(DASHF.mode[k]==='card')DASHF.mode[k]='row';});
+    DASHF.exp[key]=true;
+    if(no!=null&&inst.ch&&inst.ch.nodes)for(var i=0;i<inst.ch.nodes.length;i++)if(String(inst.ch.nodes[i].tp.no)===String(no)){ if(window.V17SEL)window.V17SEL(key,i); break; }
+    rerenderDash(); return true; }};
 function dashWire(root){
   if(!root)return;
   try{if(window.V16hlApply)setTimeout(function(){window.V16hlApply(root);},0);}catch(e){}
@@ -8834,18 +8841,6 @@ async function start(opts){
 async function runAI(ctx,force){
   const st=()=>$('#v17AiSt');
   if(ctx.edited['B'+ctx.L.b4]&&!force){if(st())st().textContent='B4 用的是你上次儲存的草稿';return;}
-  if(!force&&window.V19&&V19.state().inSys&&V19.state().mode==='edit'){
-    if(st())st().textContent='查看週二週報信有沒有寫好的 B4…';
-    try{
-      const r=await V19.api('wkGet',{rep:ctx.P.rep,s:ctx.P.s,e:ctx.P.e});
-      if(CTX!==ctx)return;
-      if(r&&r.ok&&r.rec&&String(r.rec.b4||'').trim()){
-        ctx.cells['B'+ctx.L.b4]=[RUN(String(r.rec.b4).trim())]; ctx.fromCloud=r.rec;
-        if(st())st().textContent='B4 帶入 '+mdS(r.rec.rep)+(r.rec.src==='電腦'?' 你上次存的版本':' 週報信的版本')+'（期間 '+mdS(r.rec.s)+'～'+mdS(r.rec.e)+'），可以直接改；要 AI 重寫請按「🔄 B4 重新產生」';
-        paintB4(ctx); return;
-      }
-    }catch(e){}
-  }
   const pl=aiPayload(ctx,ctx.res); ctx.sent=pl.P.user;
   const cfg=window.V9&&V9.aiCfg?V9.aiCfg():null, key=cfg&&(cfg.keys[cfg.provider]||'').trim();
   if(!cfg||!key||!V9.callAI){ctx.aiNote='沒有設定 AI key，B4 先用固定格式。到甘特圖「交辦轉任務（AI）」設定 key 後，可以按「🔄 B4 重新產生」。'; if(st())st().textContent=ctx.aiNote; paintB4(ctx); return;}
@@ -8994,8 +8989,6 @@ async function download(ctx){
     }
     if(!saved){const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([u8],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})); a.download=name; document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},3000); MEM={name:name,bytes:u8};}
     window.__V17_LAST_WEEK__={name:name,bytes:u8};
-    try{ if(window.V19&&V19.state().inSys&&V19.state().mode==='edit'){ const nm={}; ctx.res.proj.forEach(p=>{nm[p.inst.name]=ctx.shortOf(p.inst);});
-      V19.api('wkPut',{rep:ctx.P.rep,s:ctx.P.s,e:ctx.P.e,b4:b4a,names:nm}).catch(()=>{}); } }catch(e){}
     lsSet(LS,{file:name,lastSheet:ctx.sheetName,lastEnd:ctx.P.e,at:Date.now()}); lsSet(LSD,null);
     closeEditor(); CTX=null; if(window.V17paintWeek)window.V17paintWeek();
     alert('✓ 已'+(saved?'存成':'下載')+'「'+name+'」\n'+(ctx.redo?'最前面那頁「'+ctx.sheetName+'」已重做。':'新的一頁「'+ctx.sheetName+'」在最前面。')+(saved?'\n下次產週報會直接用這份。':'\n下次產週報時，請選這份新下載的檔（或按【重設週報】）。'));
@@ -9384,6 +9377,7 @@ function loadRes(r,opt){
   if(opt.first){
     S.inSys=true; armGuard(); if(S.mode==='edit')barSetup(); paintBar();
     if(S.mode==='edit'&&r.stage&&r.stage.payload)setTimeout(function(){showUnsaved(r.stage);},450);
+    if(S.go)setTimeout(openGo,350);
   }
   if(window.V19M)window.V19M.loaded(r);
 }
@@ -9618,10 +9612,36 @@ function logout(){
   leaveDlg(n,function(c){ if(c==='stay')return; if(c==='discard')discardAll().then(function(ok){if(ok)out();}); else save().then(function(ok){if(ok)out();}); });
 }
 
+/* ---------------- 週報信的箭頭連結：#pj=代碼.步驟號 → 登入後打開那個專案、停在那一步 ---------------- */
+function pjId(cat,p){ var s=String(cat||'')+'\u0001'+String(p||''), h=0x811c9dc5; for(var i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,0x01000193)>>>0; } return h.toString(36); }
+function readGo(){
+  var m=/^#pj=([0-9a-z]+)(?:\.([0-9.]+))?/.exec(location.hash||''); if(!m)return false;
+  S.go={id:m[1],no:m[2]!=null?m[2]:null};
+  try{history.replaceState(history.state,'',location.pathname+location.search);}catch(e){}
+  return true;
+}
+function openGo(){
+  var g=S.go; if(!g||!S.inSys)return; S.go=null;
+  var ins=[]; try{ins=window.V17F.instances();}catch(e){}
+  var hit=null; ins.forEach(function(i){ if(!hit&&pjId(i.cat,i.name)===g.id)hit=i; });
+  if(!hit){ toast('找不到週報信裡的這個專案（可能已改名、結案或刪除）',5000); return; }
+  if(window.V19M&&window.V19M.isOn()){ window.V19M.openProj(hit.key,g.no); return; }
+  if(window.V19PJ&&window.V19PJ.close)window.V19PJ.close();
+  setView('dash');
+  setTimeout(function(){ if(window.V19PJ&&window.V19PJ.open)window.V19PJ.open(hit.key,g.no); },60);
+}
+function goOnHome(){
+  if(!S.go)return;
+  if(S.sess&&S.me&&S.me.role==='編輯'){ setTimeout(function(){ if(!S.inSys&&!S.busy)enterEdit(); },250); return; }
+  homeMsg('登入後會直接打開週報信裡點的那個專案。');
+}
+
 /* ---------------- 啟動 ---------------- */
 function init(){
   try{applyTheme();}catch(e){}
-  var tries=0, t=setInterval(function(){ if(homeSetup()||++tries>40)clearInterval(t); },150);
+  readGo();
+  var tries=0, t=setInterval(function(){ var ok=homeSetup(); if(ok||++tries>40){ clearInterval(t); if(ok)goOnHome(); } },150);
+  window.addEventListener('hashchange',function(){ if(readGo()){ if(S.inSys)openGo(); else goOnHome(); } });
   var prev=window.V17onExp;
   window.V17onExp=function(c){ var r; if(prev)r=prev.apply(this,arguments); try{onChange();}catch(e){console.error(e);} return r; };
   setInterval(function(){try{onChange();}catch(e){}},4000);
@@ -10738,6 +10758,13 @@ function menu(el){
 /* ---------------- 對外 ---------------- */
 window.V19M={
   closePop:closePop, popKey:function(){return M.pop;},
+  /* 週報信的箭頭連結：到專案總覽，打開這個專案的置中視窗，停在第 no 步 */
+  openProj:function(key,no){
+    var inst=instByKey(key); if(!inst)return false;
+    var ns=nodesOf(inst), si=null; ns.forEach(function(n,i){ if(si==null&&!n.x&&no!=null&&String(n.tp.no)===String(no))si=i; });
+    closeSheet(); M.page='ov'; M.tile=null; keep(); window.scrollTo(0,0); openPop(key,si);
+    return true;
+  },
   openTask:function(ti){
     var t=(FULL.t||[])[ti]; if(!t)return;
     M.pop=null; M.page='gantt'; keep(); closeSheet(); render(); window.scrollTo(0,0);

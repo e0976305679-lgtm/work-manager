@@ -14,16 +14,12 @@ var CFG = {
   ACC: '帳號', STAGE: '暫存區', STAGE_DATA: '暫存資料', NOTES: '主管意見',
   CHUNK: 40000,
   SITE: 'https://e0976305679-lgtm.github.io/work-manager/',
-  LOGO: 'https://e0976305679-lgtm.github.io/work-manager/mail-logo.png',
-  WEEK: '週報信'
+  LOGO: 'https://e0976305679-lgtm.github.io/work-manager/mail-logo.png'
 };
 
 /* setup() 第一次執行時寫進〈帳號〉頁的名單。存放庫裡永遠留空，只在貼進 Apps Script 時填。
    格式：['Google 信箱', '編輯' 或 '檢視', '顯示名稱'] */
 var SEED_ACCOUNTS = [];
-/* 第一封週報信的語氣參考（上一頁 B4）。存放庫裡永遠留空，只在貼進 Apps Script 時填。
-   格式：{ rep: '2026-11-25', s: '2026-11-18', e: '2026-11-24', b4: '…' } */
-var SEED_B4 = null;
 
 /* ======================= 一次性設定 ======================= */
 function setup() {
@@ -54,10 +50,6 @@ function setup() {
       }
     }
   }
-  // 週報信：每週寄出的 B4 存在這裡，當下週的語氣參考；電腦版【產出週報】也從這裡帶入、存檔後回存
-  var wk = sheet_(CFG.WEEK, ['回報日', '期間起', '期間迄', 'B4', '短名（JSON）', '來源', '寫入時間', 'AI']);
-  wk.setColumnWidth(4, 520); wk.getRange('A2:C').setNumberFormat('@');
-  if (wk.getLastRow() < 2 && SEED_B4 && SEED_B4.b4) wk.appendRow([SEED_B4.rep, SEED_B4.s, SEED_B4.e, SEED_B4.b4, '{}', '工作紀錄表', new Date(), '']);
   installDigest_();   // 每天早上 8 點寄「今日待辦＋已逾期」給擁有者（也讓「排程」權限在授權時一起給）
   installWeekly_();   // 每週二 13:20 寄週報信給擁有者
   return '設定完成';
@@ -332,26 +324,7 @@ var API = {
   },
   ai: function (req, who) { needEdit_(who); return aiCall_(req); },
   aiTest: function (req, who) { needEdit_(who); return { ok: true, lines: aiTest_(req) }; },
-  notes: function (req, who) { return { ok: true, notes: (who.role === '編輯' && req.preview) ? [] : notesFor_(who) }; },
-  /* ---- 第 4 批：週報信與電腦版【產出週報】互通 ---- */
-  wkGet: function (req, who) {
-    needEdit_(who);
-    var rep = String(req.rep || ''), e = String(req.e || ''); if (!/^\d{4}-\d{2}-\d{2}$/.test(rep)) return { ok: false, err: 'bad' };
-    var lo = addD_(rep, -6);
-    var hit = wkRows_().filter(function (x) { return x.src !== '工作紀錄表' && x.rep >= lo && x.rep <= rep; })
-      .sort(function (a, b) { return ((a.e === e) - (b.e === e)) || (a.at - b.at); }).pop();
-    return { ok: true, rec: hit ? { rep: hit.rep, s: hit.s, e: hit.e, b4: hit.b4, src: hit.src, ai: hit.ai } : null };
-  },
-  wkPut: function (req, who) {
-    needEdit_(who);
-    var rep = String(req.rep || ''), b4 = String(req.b4 || '').trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(rep) || !b4) return { ok: false, err: 'bad' };
-    var names = {}; Object.keys(req.names || {}).slice(0, 300).forEach(function (k) { var v = String(req.names[k] || '').trim(); if (v) names[String(k).slice(0, 200)] = v.slice(0, 40); });
-    var lock = LockService.getScriptLock(); lock.waitLock(20000);
-    try { wkSave_({ rep: rep, s: String(req.s || ''), e: String(req.e || ''), b4: b4, names: names, src: '電腦', ai: String(req.ai || '').slice(0, 80) }); }
-    finally { lock.releaseLock(); }
-    return { ok: true };
-  }
+  notes: function (req, who) { return { ok: true, notes: (who.role === '編輯' && req.preview) ? [] : notesFor_(who) }; }
 };
 
 /* ======================= 檢視模式與主管意見 ======================= */
@@ -515,11 +488,12 @@ function readTasks_() {
   var wrKey = Object.keys(col).filter(function (k) { return /^工作回報/.test(k); })[0];
   var rows = [];
   for (var i = hr + 1; i < v.length; i++) {
-    var R = v[i], nm = String(get(R, '子任務名稱') || '').trim(); if (!nm || nm.indexOf('【略過】') === 0) continue;
+    var R = v[i], nm = String(get(R, '子任務名稱') || '').trim(); if (!nm) continue;
     var stp = +get(R, '循環步驟') || 0;
-    rows.push({ cat: String(get(R, '類別') || ''), p: String(get(R, '專案') || ''), stp: stp, stpN: String(get(R, '循環步驟名稱') || ''), n: nm, o: String(get(R, '負責人') || ''),
+    rows.push({ cat: String(get(R, '類別') || '').trim(), p: String(get(R, '專案') || '').trim(), stp: stp, stpN: String(get(R, '循環步驟名稱') || ''), n: nm, o: String(get(R, '負責人') || ''),
       s: d(get(R, '開始日')), e: d(get(R, '預計完成日')), g: num(get(R, '進度%')), pause: String(get(R, '暫停') || '') === '是', wait: String(get(R, '卡關對象') || '').trim(),
-      wr: wrKey ? String(R[col[wrKey]] || '') : '', fin: d(get(R, '完成日(計)')) || d(get(R, '完成日')), close: stp === 99 });
+      wr: wrKey ? String(R[col[wrKey]] || '') : '', fin: d(get(R, '完成日(計)')) || d(get(R, '完成日')), close: stp === 99,
+      skip: nm.indexOf('【略過】') === 0, fk: String(get(R, '流程鍵') || '').trim() });
   }
   rows.forEach(function (t) {
     if (t.pause) t.st = '暫停';
@@ -529,14 +503,16 @@ function readTasks_() {
     else if (t.e && today > t.e) t.st = '逾期';
     else t.st = t.g > 0 ? '進行中' : '未開始';
   });
-  return { tz: tz, today: today, rows: rows.filter(function (t) { return !t.close; }) };
+  // 略過列的進度是 100，不會影響別人的狀態；rows 給每日信用（不含略過、結案列），all 給週報信算步驟箭頭
+  return { tz: tz, today: today, rows: rows.filter(function (t) { return !t.close && !t.skip; }), all: rows };
 }
 function md_(s) { return s ? (+s.slice(5, 7)) + '/' + (+s.slice(8, 10)) : ''; }
 function nmP_(p) { return String(p).replace(/（[^（）]*\d{4}-\d{2}-\d{2}[^（）]*）\s*$/, ''); }
 function wdOf_(dateStr) { return '日一二三四五六'.charAt(new Date(dateStr + 'T12:00:00Z').getUTCDay()); }
 function addD_(s, n) { var t = new Date(s + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
 
-/* 每日信：上面三格數字，下面三張可以往左滑的字卡（已逾期｜今天到期｜進行中）。test＝寄一封標「測試」的 */
+/* 每日信：上面三格【已逾期】【今日到期】【進行中】，點一下跳到下面那一張字卡（Gmail 網頁版、Android 都能跳）。
+   不再左右滑：Gmail 手機版往左右滑會換到上一封／下一封信。test＝寄一封標「測試」的 */
 function dailyDigest(test) {
   test = test === true;
   var to = ownerEmail_(); if (!to) return;
@@ -558,51 +534,51 @@ function dailyDigest(test) {
       + '<div style="font-size:11.5px;color:#8C8078;margin-top:2px;line-height:1.45;">' + esc(nmP_(t.p)) + (t.o && t.o !== me ? '・' + esc(t.o) : '') + (t.wait ? '・等 ' + esc(t.wait) : '') + '</div></td>'
       + '<td valign="top" align="right" style="padding:10px 0 9px;' + bd + 'white-space:nowrap;font-size:12px;line-height:1.5;color:' + (COL[t.st] || '#393130') + ';">' + right + '</td></tr>';
   };
-  var MAX = 6, W = 252;
-  var card = function (k, title, color, bg, list, fx, empty) {
+  var MAX = 8;
+  var card = function (id, title, color, bg, list, fx, empty) {
     var shown = list.slice(0, MAX), more = list.length - shown.length;
-    return '<td valign="top" style="padding:0 12px 0 0;scroll-snap-align:start;">'
-      + '<div style="width:' + W + 'px;background:' + bg + ';border-radius:18px;padding:14px 15px 12px;white-space:normal;">'
+    return '<a name="' + id + '" id="' + id + '"></a>'
+      + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:14px;"><tr>'
+      + '<td style="background:' + bg + ';border-radius:18px;padding:14px 15px 12px;">'
       + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
       + '<td style="font-size:15px;font-weight:700;color:' + color + ';letter-spacing:1px;">' + title + '<span style="font-weight:400;color:#8C8078;font-size:12.5px;letter-spacing:0;">&nbsp;&nbsp;' + list.length + ' 項</span></td>'
-      + '<td align="right" style="font-size:11.5px;color:#A89F94;white-space:nowrap;">' + k + ' / 3</td></tr></table>'
+      + '<td align="right" style="white-space:nowrap;"><a href="#v19-top" style="font-size:12px;color:#A89F94;text-decoration:none;">&#8679;&nbsp;回到上面</a></td></tr></table>'
       + (shown.length ? '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:4px;">'
         + shown.map(function (t, i) { return item(t, fx(t), i === shown.length - 1 && !more); }).join('') + '</table>'
-        : '<div style="font-size:14px;color:#726963;line-height:1.7;padding:14px 0 6px;">' + empty + '</div>')
+        : '<div style="font-size:14px;color:#726963;line-height:1.7;padding:12px 0 4px;">' + empty + '</div>')
       + (more ? '<div style="font-size:12px;color:#8C8078;padding-top:8px;">還有 ' + more + ' 筆，打開系統看全部</div>' : '')
-      + '</div></td>';
+      + '</td></tr></table>';
   };
-  var stat = function (n, label, color, bg) {
-    return '<td width="33%" style="padding:0 4px;"><div style="background:' + bg + ';border-radius:16px;padding:12px 0 10px;text-align:center;">'
-      + '<div style="font-size:26px;font-weight:700;color:' + color + ';line-height:1.1;">' + n + '</div><div style="font-size:12px;color:#726963;margin-top:3px;">' + label + '</div></div></td>';
+  var stat = function (id, n, label, color, bg) {
+    return '<td width="33%" style="padding:0 4px;"><a href="#' + id + '" style="display:block;text-decoration:none;background:' + bg + ';border-radius:16px;padding:12px 0 10px;text-align:center;">'
+      + '<span style="display:block;font-size:26px;font-weight:700;color:' + color + ';line-height:1.1;">' + n + '</span>'
+      + '<span style="display:block;font-size:12px;color:#726963;margin-top:3px;">' + label + '&nbsp;&rsaquo;</span></a></td>';
   };
-  var body = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:14px;"><tr>'
-      + stat(over.length, '已逾期', '#B43E32', '#FBECEA') + stat(due.length, '今天到期', '#85372F', '#F4EEE4') + stat(on.length, '進行中', '#487F80', '#E7F1F0') + '</tr></table>'
-    + '<div style="margin-top:18px;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scroll-snap-type:x mandatory;white-space:nowrap;">'
-    + '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
-    + card(1, '已逾期', '#B43E32', '#FBEEEC', over, function (t) { return '<b>逾期 ' + dd(t.e, today) + ' 天</b><br><span style="color:#8C8078;">預計 ' + md(t.e) + '</span>'; }, '沒有逾期的任務 🎉')
-    + card(2, '今天到期', '#85372F', '#F6F0E6', due, function (t) { return pill(t); }, '今天沒有到期的任務')
-    + card(3, '進行中', '#487F80', '#EAF3F2', on, function (t) { return pill(t) + '<br><span style="color:#8C8078;">' + md(t.s) + ' – ' + md(t.e) + '</span>'; }, '今天沒有在期間內的任務')
-    + '</tr></table></div>'
-    + '<div style="text-align:center;font-size:12px;color:#A89F94;margin-top:10px;letter-spacing:1px;">&larr;&nbsp;往左滑看下一張</div>';
+  var body = '<a name="v19-top" id="v19-top"></a>'
+    + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:14px;"><tr>'
+      + stat('v19-over', over.length, '已逾期', '#B43E32', '#FBECEA') + stat('v19-due', due.length, '今日到期', '#85372F', '#F4EEE4') + stat('v19-on', on.length, '進行中', '#487F80', '#E7F1F0') + '</tr></table>'
+    + '<div style="text-align:center;font-size:12px;color:#A89F94;margin-top:9px;letter-spacing:1px;">點上面的格子，跳到那一張</div>'
+    + card('v19-over', '已逾期', '#B43E32', '#FBEEEC', over, function (t) { return '<b>逾期 ' + dd(t.e, today) + ' 天</b><br><span style="color:#8C8078;">預計 ' + md(t.e) + '</span>'; }, '沒有逾期的任務 🎉')
+    + card('v19-due', '今日到期', '#85372F', '#F6F0E6', due, function (t) { return pill(t); }, '今天沒有到期的任務')
+    + card('v19-on', '進行中', '#487F80', '#EAF3F2', on, function (t) { return pill(t) + '<br><span style="color:#8C8078;">' + md(t.s) + ' – ' + md(t.e) + '</span>'; }, '今天沒有在期間內的任務');
   var html = mailFrame_({
-    pre: '已逾期 ' + over.length + '・今天到期 ' + due.length + '・進行中 ' + on.length,
+    pre: '已逾期 ' + over.length + '・今日到期 ' + due.length + '・進行中 ' + on.length,
     head: mailHead_((test ? '測試・' : '') + md(today) + '（' + wd + '）早安', '今日待辦 ' + (due.length + on.length) + '<span style="color:#C9BBAE;font-weight:400;">　|　</span>已逾期 ' + over.length, '依〈任務主表〉最後儲存的內容整理', ''),
     body: body,
     cta: { url: CFG.SITE, text: '打開工作管理系統' },
     foot: '這封信每天早上 8 點左右自動寄出，只寄給你。<br>沒按「儲存」的改動不會出現在信裡。'
   });
-  MailApp.sendEmail({ to: to, subject: (test ? '（測試・右滑字卡）' : '') + '【工作管理系統】' + md(today) + '（' + wd + '）今日待辦 ' + (due.length + on.length) + '・已逾期 ' + over.length,
+  MailApp.sendEmail({ to: to, subject: (test ? '（測試・點選字卡）' : '') + '【工作管理系統】' + md(today) + '（' + wd + '）今日待辦 ' + (due.length + on.length) + '・已逾期 ' + over.length,
     htmlBody: html, body: '今日待辦 ' + (due.length + on.length) + '，已逾期 ' + over.length + '。打開：' + CFG.SITE, name: '工作管理系統' });
 }
-/* 手動執行：寄一封測試版每日信（看右滑字卡在手機上能不能滑） */
+/* 手動執行：寄一封測試版每日信（看點上面三格能不能跳到字卡） */
 function testDigest() { dailyDigest(true); }
 
 /* ======================= 信件外框（所有信共用：上方置中狐狸送信 logo 信頭） ======================= */
 function mailEsc_(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 function mailFrame_(o) {
   var F = "font-family:-apple-system,BlinkMacSystemFont,'Noto Sans TC','PingFang TC','Microsoft JhengHei',Helvetica,Arial,sans-serif;";
-  return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>'
+  return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' + (o.css ? '<style>' + o.css + '</style>' : '') + '</head>'
     + '<body style="margin:0;padding:0;background:#F6F0E6;">'
     + '<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;font-size:1px;line-height:1px;">' + mailEsc_(o.pre || '') + '</div>'
     + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F6F0E6;"><tr><td align="center" style="padding:26px 12px 32px;">'
@@ -824,235 +800,241 @@ function weeklyArm() {
   if (at.getTime() - Date.now() < 60 * 1000) { weeklyReport(); return; }
   ScriptApp.newTrigger('weeklyReport').timeBased().at(at).create();
 }
-/* 手動執行：立刻寄一封標「測試」的週報信給擁有者（不存進〈週報信〉頁） */
+/* 手動執行：立刻寄一封標「測試」的週報信給擁有者 */
 function testWeekly() { return weeklyReport({ test: true }); }
 
-function wkRows_() {
-  var sh = SpreadsheetApp.getActive().getSheetByName(CFG.WEEK); if (!sh || sh.getLastRow() < 2) return [];
-  var tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone();
-  var f = function (x) { return x instanceof Date ? Utilities.formatDate(x, tz, 'yyyy-MM-dd') : String(x || '').trim(); };
-  return sh.getRange(2, 1, sh.getLastRow() - 1, 8).getValues().map(function (r, i) {
-    var names = {}; try { names = JSON.parse(r[4] || '{}') || {}; } catch (e) {}
-    return { row: i + 2, rep: f(r[0]), s: f(r[1]), e: f(r[2]), b4: String(r[3] || ''), names: names, src: String(r[5] || ''), at: r[6] instanceof Date ? r[6].getTime() : 0, ai: String(r[7] || '') };
-  }).filter(function (x) { return x.rep && x.b4; });
+/* ---- 步驟箭頭：照網頁版（流程卡 chain、手機版專案卡箭頭）在雲端算一次 ---- */
+function wkGrid_(name, need) {
+  var sh = SpreadsheetApp.getActive().getSheetByName(name); if (!sh) return null;
+  var v = sh.getDataRange().getValues();
+  for (var r = 0; r < Math.min(15, v.length); r++) {
+    var h = v[r].map(function (x) { return String(x).replace(/\s/g, ''); });
+    if (need.every(function (k) { return h.indexOf(k) >= 0; })) return { col: function (names) { for (var i = 0; i < names.length; i++) { var j = h.indexOf(names[i]); if (j >= 0) return j; } return -1; }, rows: v.slice(r + 1) };
+  }
+  return null;
 }
-function wkSave_(o) {
-  var sh = SpreadsheetApp.getActive().getSheetByName(CFG.WEEK);
-  if (!sh) { sh = sheet_(CFG.WEEK, ['回報日', '期間起', '期間迄', 'B4', '短名（JSON）', '來源', '寫入時間', 'AI']); sh.getRange('A2:C').setNumberFormat('@'); }
-  var row = [o.rep, o.s, o.e, String(o.b4).slice(0, 20000), JSON.stringify(o.names || {}).slice(0, 40000), o.src, new Date(), o.ai || ''];
-  var hit = wkRows_().filter(function (x) { return x.rep === o.rep && x.src === o.src; }).pop();
-  var r = hit ? hit.row : sh.getLastRow() + 1;
-  sh.getRange(r, 1, 1, 3).setNumberFormat('@');
-  sh.getRange(r, 1, 1, 8).setValues([row]);
-}
-/* 遮罩：信箱、身分證、卡號、電話、長編號（同電腦版 AI 交辦） */
-function mask_(txt) {
-  var ymd8 = function (s) { var m = /^(\d{4})(\d{2})(\d{2})$/.exec(s); return !!m && +m[1] > 1990 && +m[1] < 2100 && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31; };
-  var s = String(txt || '');
-  s = s.replace(/[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)+/g, '[信箱]');
-  s = s.replace(/\b[A-Z][12ABCD89]\d{8}\b/g, '[身分證]');
-  s = s.replace(/\b(?:\d{4}[\-\s]){3}\d{4}\b/g, '[卡號]');
-  s = s.replace(/(?:\+?886[\-\s]?|\b0)9\d{2}[\-\s]?\d{3}[\-\s]?\d{3}\b/g, '[電話]');
-  s = s.replace(/(?:\(0\d{1,2}\)|\b0\d{1,2})[\-\s]?\d{3,4}[\-\s]?\d{4}\b(?:\s*(?:#|分機|ext\.?)\s*\d{1,5})?/gi, function (m) { return ymd8(m.replace(/\D/g, '')) ? m : '[電話]'; });
-  return s;
-}
-/* 工作回報解析（同電腦版：開頭 1123 或 11/23 是日期；續行併入上一則） */
-function parseWR_(t) {
-  var text = String(t.wr || ''); if (!text.trim()) return [];
-  var base = t.s || t.e || Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd'), out = [], cur = null;
-  var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
-  text.replace(/\r/g, '').split('\n').forEach(function (l) {
-    var s = l.trim(); if (!s) return;
-    var m = /^[\(\[【（]?\s*(\d{1,2})[\/／](\d{1,2})\s*/.exec(s) || /^[\(\[【（]?\s*(\d{2})(\d{2})(?![\d萬元人筆年%])\s*/.exec(s);
-    if (m && +m[1] >= 1 && +m[1] <= 12 && +m[2] >= 1 && +m[2] <= 31) {
-      var by = +base.slice(0, 4), best = null, bd = Infinity;
-      [by - 1, by, by + 1].forEach(function (y) {
-        var ds = y + '-' + p2(+m[1]) + '-' + p2(+m[2]), df = Math.abs(new Date(ds + 'T00:00:00Z') - new Date(base + 'T00:00:00Z'));
-        if (new Date(ds + 'T00:00:00Z').getUTCMonth() === +m[1] - 1 && df < bd) { bd = df; best = ds; }
-      });
-      cur = { date: best, est: false, text: s.slice(m[0].length), more: [] }; out.push(cur);
-    } else if (cur) cur.more.push(s);
-    else { cur = { date: t.e || t.s || null, est: true, text: s, more: [] }; out.push(cur); }
-  });
-  return out;
-}
-/* 週報短名：〈週報信〉最近一次的對照 → 〈短名〉頁 → 自動（去掉年月、日期、尾巴類別） */
-function wkShorts_(rows, recs) {
-  var map = {};
-  recs.slice().sort(function (a, b) { return a.at - b.at; }).forEach(function (r) { Object.keys(r.names || {}).forEach(function (k) { if (r.names[k]) map[k] = r.names[k]; }); });
-  var sn = SpreadsheetApp.getActive().getSheetByName('短名');
-  if (sn && sn.getLastRow() > 1) sn.getRange(2, 1, sn.getLastRow() - 1, 2).getValues().forEach(function (r) { var k = String(r[0]).trim(), v = String(r[1]).trim(); if (k && v && !map[k]) map[k] = v; });
-  var cats = {}; rows.forEach(function (t) { if (t.cat) cats[t.cat] = 1; });
-  var auto = function (p) {
-    var s = nmP_(p).replace(/^\s*\d{6,8}\s*/, '');
-    Object.keys(cats).forEach(function (c) {
-      var i = s.lastIndexOf(c);
-      if (i > 2 && i + c.length >= s.length - 1 && /[_\-－—]\s*$/.test(s.slice(0, i))) s = s.slice(0, i).replace(/[_\-－—\s]+$/, '');
+function wkFlow_() {
+  var steps = {}, rules = [], G = wkGrid_('循環步驟表', ['類別', '步驟號']);
+  if (G) {
+    var ci = G.col(['類別']), ni = G.col(['步驟號']), mi = G.col(['步驟名稱']), ki = G.col(['節點類型']);
+    G.rows.forEach(function (r) {
+      var cat = String(r[ci] || '').trim(), no = parseFloat(r[ni]); if (!cat || isNaN(no)) return;
+      (steps[cat] = steps[cat] || []).push({ no: no, name: mi >= 0 ? String(r[mi] || '').trim() : '', kind: (ki >= 0 && String(r[ki] || '').trim()) || '執行' });
     });
-    s = s.replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
-    return s.length > 14 ? s.slice(0, 14) + '…' : (s || nmP_(p));
-  };
-  return function (p) { return map[p] || auto(p); };
-}
-function wkData_(today, recs) {
-  var T = readTasks_(); if (!T) return null;
-  var last = recs.filter(function (r) { return r.rep < today; }).sort(function (a, b) { return a.rep < b.rep ? -1 : 1; }).pop();
-  var e = addD_(today, -1), s = addD_(today, -7);
-  if (last && last.e && addD_(last.e, 1) <= e && addD_(last.e, 1) >= addD_(today, -14)) s = addD_(last.e, 1);
-  var P = { s: s, e: e, rep: today }, win = addD_(today, 6), inP = function (d) { return !!d && d >= P.s && d <= P.e; };
-  var shortOf = wkShorts_(T.rows, recs), byP = {}, order = [];
-  T.rows.forEach(function (t) { if (!t.p) return; if (!byP[t.p]) { byP[t.p] = []; order.push(t.p); } byP[t.p].push(t); });
-  var proj = [];
-  order.forEach(function (p) {
-    var tasks = byP[p], lines = [], act = [], seen = {};
-    tasks.forEach(function (t) {
-      var ents = parseWR_(t).filter(function (x) { return !x.est && inP(x.date); });
-      var doneIn = t.st === '已完成' && inP(t.fin || t.e);
-      var open = (t.st === '進行中' || t.st === '逾期') && t.s && t.s <= P.e;
-      var sched = t.st === '未開始' && inP(t.s);
-      if (!(ents.length || doneIn || open || sched)) return;
-      act.push(t);
-      var ln = t.n + '-' + t.st;
-      if (t.st !== '已完成') ln += t.e ? '（預計' + md_(t.e) + '，進度' + Math.round(t.g) + '%）' : '（未排日期）';
-      if (ents.length) ln += '｜' + ents.map(function (x) { return x.date.slice(5, 7) + x.date.slice(8, 10) + x.text + (x.more.length ? ' ' + x.more.join(' ') : ''); }).join('；');
-      if (t.st === '已完成' && !ents.length) { if (seen[ln]) { seen[ln].n++; return; } var o = { t: ln, red: false, n: 1 }; seen[ln] = o; lines.push(o); return; }
-      lines.push({ t: ln, red: t.st === '逾期', n: 1 });
-    });
-    var openT = tasks.filter(function (t) { return t.st !== '已完成' && t.st !== '暫停'; });
-    if (!lines.length && !openT.length) return;
-    var ov = openT.filter(function (t) { return t.st === '逾期' && t.e; }).map(function (t) { return t.e; }).sort()[0] || null;
-    var nx = openT.filter(function (t) { return t.e; }).map(function (t) { return t.e; }).sort()[0] || null;
-    var ev = openT.filter(function (t) { return t.e && t.e >= P.rep && t.e <= win; }).map(function (t) { return { n: t.n, d: t.e }; }).sort(function (a, b) { return a.d < b.d ? -1 : 1; });
-    var done = act.some(function (t) { return t.st === '已完成' && inP(t.fin || t.e); });
-    proj.push({ p: p, short: shortOf(p), tasks: tasks, act: act, open: openT, lines: lines, ov: ov, nx: nx, ev: ev, done: done,
-      rk: ov ? '0' + ov : (nx ? '1' + nx : (lines.length ? '2' : '3')) });
-  });
-  proj.sort(function (a, b) { return a.rk < b.rk ? -1 : (a.rk > b.rk ? 1 : a.short.localeCompare(b.short, 'zh-Hant')); });
-  return { P: P, proj: proj, prev: last ? last.b4 : '', T: T };
-}
-function wkFixedB4_(D) {
-  var P = D.P, list = D.proj.filter(function (p) { return p.open.length; }), L = [md_(P.rep) + ' 手上案子：'];
-  list.slice(0, 8).forEach(function (p, i) {
-    var ents = []; p.tasks.forEach(function (t) { parseWR_(t).forEach(function (x) { if (!x.est && x.date >= P.s && x.date <= P.e) ents.push(x); }); });
-    ents.sort(function (a, b) { return a.date < b.date ? -1 : 1; }); var lastE = ents[ents.length - 1];
-    var what = lastE ? lastE.text : (p.open[0] ? p.open[0].n + ' ' + p.open[0].st : '');
-    L.push((i + 1) + '. ' + p.short + '：' + what + (p.ov ? '（已過 ' + md_(p.ov) + '）' : (p.nx ? '（' + md_(p.nx) + '）' : '')));
-  });
-  var done = D.proj.filter(function (p) { return p.done; }).map(function (p) { return p.short; });
-  var over = D.proj.filter(function (p) { return p.ov; }).map(function (p) { return p.short; });
-  L.push(''); L.push('總結回報：' + (done.length ? '本週完成 ' + done.slice(0, 10).join('、') + '。' : '本週沒有完成的項目。') + (over.length ? '要注意 ' + over.slice(0, 8).join('、') + ' 已逾期' : ''));
-  return L.join('\n');
-}
-function wkAI_(D) {
-  var A = aiState_(), cfg = A.cfg || {}, pv = cfg.provider || 'gemini';
-  if (!A.keys[pv]) { pv = AI_PV.filter(function (k) { return A.keys[k]; })[0]; if (!pv) return { ok: false, why: '雲端沒有 AI key' }; }
-  var DEF = { gemini: 'gemini-flash-latest', claude: 'claude-haiku-5-5', openai: 'openai/gpt-oss-120b:free' };
-  var model = (cfg.models && cfg.models[pv]) || DEF[pv];
-  var P = D.P;
-  var proj = D.proj.slice(0, 30).map(function (p, i) {
-    return { id: 'P' + (i + 1), 短名: p.short,
-      子任務: p.tasks.filter(function (t) { return p.act.indexOf(t) >= 0 || p.open.indexOf(t) >= 0; }).slice(0, 8).map(function (t) {
-        return { 名稱: mask_(t.n.slice(0, 40)), 狀態: t.st, 預計: md_(t.e), 進度: Math.round(t.g) + '%',
-          本期回報: parseWR_(t).filter(function (x) { return !x.est && x.date >= P.s && x.date <= P.e; }).map(function (x) { return (md_(x.date) + ' ' + mask_(x.text + (x.more.length ? ' ' + x.more.join(' ') : ''))).slice(0, 120); }) };
-      }) };
-  });
-  var user = { 回報日期: P.rep, 本期: P.s + ' ~ ' + P.e, 上一頁B4: mask_(D.prev || ''), 專案: proj, names: {} };
-  var sys = '你是行銷部專員的週報助理。用繁體中文，照「上一頁B4」的寫法、語氣和長度，寫這一期的 B4。\n'
-    + '格式：第一行「' + md_(P.rep) + ' 手上案子：」；接著 6～8 行編號清單，每行「專案短名：目前狀況」，逾期的在句尾加（已過 M/D），有到期日的加（M/D）；小事可以合併成一行。空一行後寫「總結回報：」一段，先寫本週完成了哪些，再寫要注意的逾期項目。\n'
-    + '規則：只根據提供的資料，不要編造人名、日期或結果；沿用上一頁清單裡還在進行的項目並更新狀況，已完成或結案的拿掉，新的補上；[信箱]、[電話] 這類遮罩照抄。\n'
-    + '只回傳 JSON：{"b4":"…"}';
-  // 同電腦版：忙線（429／5xx）或回傳看不懂時，等一下重試一次；Gemini 再改用備用型號
-  var chain = [model]; if (pv === 'gemini') ['gemini-flash-lite-latest', 'gemini-2.5-flash'].forEach(function (m) { if (chain.indexOf(m) < 0) chain.push(m); });
-  var why = '', userTxt = JSON.stringify(user, null, 1);
-  for (var i = 0; i < chain.length; i++) {
-    for (var k = 0; k < (i === 0 ? 2 : 1); k++) {
-      var md = chain[i], think = pv === 'gemini' ? (/2\.5/.test(md) ? { thinkingBudget: 0 } : (/pro/i.test(md) ? null : { thinkingLevel: 'low' })) : null;
-      var r = aiCall_({ pv: pv, model: md, base: cfg.base, sys: sys, user: userTxt, json: true, think: think });
-      if (r.ok) {
-        var t = String(r.text || '').replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, ''), j = null;
-        try { j = JSON.parse(t); } catch (e) { var a = t.indexOf('{'), b = t.lastIndexOf('}'); if (a >= 0 && b > a) try { j = JSON.parse(t.slice(a, b + 1)); } catch (e2) {} }
-        var b4 = j && String(j.b4 || '').trim();
-        if (b4) return { ok: true, b4: b4, model: md };
-        why = md + '：回傳格式看不懂';
-      } else {
-        why = md + '：' + (r.status ? 'HTTP ' + r.status + '・' : '') + String(r.msg || r.err).slice(0, 120);
-        var busy = r.err === 'ai_net' || r.err === 'ai_empty' || (r.err === 'ai_http' && (r.status === 429 || r.status >= 500));
-        if (!busy && !(pv === 'gemini' && r.status === 404)) return { ok: false, why: why };
+    Object.keys(steps).forEach(function (k) { steps[k].sort(function (a, b) { return a.no - b.no; }); });
+  }
+  var R = wkGrid_('週期任務', ['任務名稱']);
+  if (R) {
+    var n = R.col(['任務名稱']), tg = R.col(['觸發型態']), ty = R.col(['週期類型']), dc = R.col(['週幾/每月幾號', '週幾／每月幾號', '週幾']), ca = R.col(['對應類別']), rg = R.col(['展開步驟範圍']);
+    var LIM = { '每週': [1, 7], '每月': [1, 31], '每月第N工作天': [1, 23], '每季': [1, 31] };
+    R.rows.forEach(function (r) {
+      var g = function (i) { return i >= 0 ? String(r[i] == null ? '' : r[i]).trim() : ''; };
+      var x = { name: g(n), trig: g(tg), type: g(ty), day: parseFloat(g(dc)), cat: g(ca), rng: g(rg) }; if (!x.name) return;
+      var ok = ['單日到期', '日期起跑循環', '事件起跑循環'].indexOf(x.trig) >= 0 && ['每週', '每月', '每月第N工作天', '每季', '遇到才開始'].indexOf(x.type) >= 0;
+      if (ok && !(x.trig === '事件起跑循環' || x.type === '遇到才開始')) { var L = LIM[x.type]; if (isNaN(x.day) || x.day !== Math.floor(x.day) || x.day < L[0] || x.day > L[1]) ok = false; }
+      var sm = steps[x.cat] || []; if (ok && !sm.length) ok = false;
+      if (ok && x.rng) {
+        var m = /^(\d+)\s*-\s*(\d+)$/.exec(x.rng);
+        if (!m) ok = false; else { x.a = +m[1]; x.b = +m[2]; if (!sm.some(function (s) { return s.no >= x.a && s.no <= x.b; })) ok = false; }
       }
-      if (k === 0 && i === 0) Utilities.sleep(8000);
+      if (ok) rules.push(x);
+    });
+  }
+  return { steps: steps, rules: rules };
+}
+function wkAgg_(ts) {
+  if (ts.every(function (t) { return t.st === '已完成'; })) return '已完成';
+  var open = ts.filter(function (t) { return t.st !== '已完成'; }), has = function (s) { return open.some(function (t) { return t.st === s; }); };
+  if (has('逾期')) return '逾期';
+  if (open.every(function (t) { return t.st === '暫停'; })) return '暫停';
+  return has('進行中') ? '進行中' : (has('等待中') ? '等待中' : '未開始');
+}
+/* 一個案子（類別＋專案）的步驟節點；同網頁版 chain（不含推測日期） */
+function wkChain_(inst, FL) {
+  var sm = FL.steps[inst.cat] || [], rule = null, hasFk = false;
+  inst.tasks.forEach(function (t) {
+    if (!t.fk || rule) return; hasFk = true;
+    var m = /^(.*)\|(\d{4}-\d{2}-\d{2})(·\d+)?$/.exec(t.fk);
+    if (m) rule = FL.rules.filter(function (r) { return r.cat === inst.cat && r.name === m[1]; })[0] || null;
+  });
+  if (!rule && !hasFk) FL.rules.forEach(function (r) {
+    if (r.cat !== inst.cat || inst.p.indexOf(r.name + '（') !== 0 || !/^\d{4}-\d{2}-\d{2}/.test(inst.p.slice(r.name.length + 1))) return;
+    if (!rule || r.name.length > rule.name.length) rule = r;
+  });
+  if (rule && rule.rng) sm = sm.filter(function (s) { return s.no >= rule.a && s.no <= rule.b; });
+  var inR = {}, by = {}, extras = [], closed = false;
+  sm.forEach(function (s) { inR[s.no] = 1; });
+  inst.tasks.forEach(function (t) {
+    if (t.close) { closed = true; extras.push(t); return; }
+    if (t.stp && inR[t.stp]) (by[t.stp] = by[t.stp] || []).push(t); else extras.push(t);
+  });
+  // 疑似多輪混在一起：只列任務，不畫箭頭
+  var endDay = null, later = [], ts = inst.tasks;
+  var closes = ts.filter(function (t) { return t.close && (t.s || t.fin); });
+  if (closes.length) {
+    endDay = closes.map(function (t) { return t.s || t.fin; }).sort()[0];
+    later = ts.filter(function (t) { return !t.close && t.s && t.s > endDay; });
+  } else if (sm.length) {
+    var lt = by[sm[sm.length - 1].no];
+    if (lt && lt.length && lt.every(function (t) { return t.st === '已完成'; })) {
+      endDay = lt.map(function (t) { return t.fin || t.e; }).filter(function (x) { return x; }).sort().slice(-1)[0] || null;
+      if (endDay) later = ts.filter(function (t) {
+        if (t.close || !t.stp || !t.s || t.s <= endDay) return false;
+        return ts.some(function (x) { return x !== t && x.stp === t.stp && x.st === '已完成' && x.s && x.s <= endDay; });
+      });
     }
   }
-  return { ok: false, why: why };
+  if (endDay && later.length) return { nodes: [], extras: [], closed: closed, roundDone: false, cur: null, mixed: true, n: sm.length };
+  var maxL = 0; Object.keys(by).forEach(function (k) { if (+k > maxL) maxL = +k; });
+  var openT = ts.filter(function (t) { return t.st !== '已完成' && !t.close; });
+  var pausedAll = openT.length > 0 && openT.every(function (t) { return t.st === '暫停'; });
+  var nodes = [];
+  sm.forEach(function (tp) {
+    var list = by[tp.no];
+    if (list && list.every(function (t) { return t.skip; })) { nodes.push({ tp: tp, skip: 'user' }); return; }
+    if (list) {
+      var agg = wkAgg_(list), ends = list.filter(function (t) { return t.s && t.e; }).map(function (t) { return t.e; }).sort();
+      nodes.push({ tp: tp, firm: true, done: agg === '已完成', st: agg, e: ends.length ? ends[ends.length - 1] : null }); return;
+    }
+    if (closed) { nodes.push({ tp: tp, skip: 'closed' }); return; }
+    if (tp.kind === '選配') { nodes.push({ tp: tp, skip: 'opt' }); return; }
+    if (tp.no < maxL) { nodes.push({ tp: tp, gap: true }); return; }
+    nodes.push(pausedAll ? { tp: tp, hold: true } : { tp: tp, pred: true });
+  });
+  var remaining = nodes.filter(function (n) { return !n.skip && !(n.firm && n.done); });
+  var extrasOpen = extras.filter(function (t) { return t.st !== '已完成' && !t.close; });
+  var cur = null;
+  for (var j = 0; j < nodes.length; j++) { var x = nodes[j]; if (x.skip || x.gap || (x.firm && x.done)) continue; cur = j; break; }
+  return { nodes: nodes, extras: extras, closed: closed, roundDone: closed || (!remaining.length && !extrasOpen.length), cur: cur, mixed: false, n: sm.length };
+}
+/* 案子清單＋狀態徽章（同手機版專案總覽：已完成的不列；逾期在前，其餘依日期） */
+function wkProjects_(T, FL) {
+  var g = {}, out = [];
+  T.all.forEach(function (t) { if (!t.p) return; var k = t.cat + '\u0001' + t.p; (g[k] = g[k] || { cat: t.cat, p: t.p, tasks: [] }).tasks.push(t); });
+  Object.keys(g).forEach(function (k) {
+    var inst = g[k], real = inst.tasks.filter(function (t) { return !t.skip && !t.close; }); if (!real.length) return;
+    inst.tasks.sort(function (a, b) { return ((a.stp || 0) - (b.stp || 0)) || String(a.s || '9999').localeCompare(String(b.s || '9999')); });
+    inst.ch = wkChain_(inst, FL);
+    var open = real.filter(function (t) { return t.st !== '已完成'; }); if (inst.ch.roundDone || !open.length) return;
+    var by = function (s) { return open.filter(function (t) { return t.st === s; }); };
+    var first = function (list, f) { return list.map(f).filter(function (x) { return x; }).sort()[0] || ''; };
+    var e = function (t) { return t.e; }, sx;
+    if (by('逾期').length) { sx = first(by('逾期'), e); inst.stat = { st: '逾期', txt: '逾期 ' + md_(sx), r: 0, d: sx }; }
+    else if (open.every(function (t) { return t.st === '暫停'; })) inst.stat = { st: '暫停', txt: '暫停', r: 4, d: '9' };
+    else if (by('進行中').length) { sx = first(by('進行中'), e); inst.stat = { st: '進行中', txt: '進行中' + (sx ? ' ' + md_(sx) : ''), r: 1, d: sx }; }
+    else if (by('等待中').length) { sx = first(by('等待中'), e); inst.stat = { st: '等待中', txt: '等待中' + (sx ? ' ' + md_(sx) : ''), r: 2, d: sx }; }
+    else { sx = first(open, function (t) { return t.s || t.e; }); inst.stat = { st: '未開始', txt: '未開始' + (sx ? ' ' + md_(sx) : ''), r: 3, d: sx }; }
+    inst.open = open; out.push(inst);
+  });
+  out.sort(function (a, b) { return (a.stat.r - b.stat.r) || String(a.stat.d || '9').localeCompare(String(b.stat.d || '9')) || nmP_(a.p).localeCompare(nmP_(b.p), 'zh-Hant'); });
+  return out;
+}
+/* 打開系統並跳到這個專案的這一步：#pj=代碼.步驟號（代碼＝類別＋專案的雜湊，網頁用同一個算法對回去；信裡不放專案全名） */
+function pjId_(cat, p) {
+  var s = String(cat) + '\u0001' + String(p), h = 0x811c9dc5;
+  for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(36);
+}
+function wkLink_(inst, no) { return CFG.SITE + '#pj=' + pjId_(inst.cat, inst.p) + (no != null && no !== '' ? '.' + no : ''); }
+/* 箭頭的樣式放在 <style>（同樣的三角形重複很多次，全寫在每一格信會太大、Gmail 會截斷）；
+   顏色寫在每一格上，萬一 <style> 被拿掉，箭頭會變成一格一格的色塊，內容還是看得到 */
+var WK_CLR = { done: ['#D3E2D6', '#4F6B58'], skip: ['#EEE9E1', '#A89F94'], more: ['#F2ECE3', '#8C8078'], od: ['#B43E32', '#FFFFFF'], cur: ['#487F80', '#FFFFFF'], fut: ['#E6E1EF', '#6D6480'] };
+var WK_CARD = '#F8F3EA';
+function wkCss_() {
+  var c = '.wa{table-layout:fixed;margin-top:9px;font-size:12.5px;line-height:28px}'
+    + '.wa td{padding:0;height:28px}.wa a{display:block;text-align:center;white-space:nowrap;overflow:hidden;text-decoration:none;font-weight:600}'
+    + '.wa a.w{text-align:left;padding:0 0 0 9px;text-overflow:ellipsis;font-weight:700}.wa a.m{font-weight:500}.wa small{font-size:11.5px;font-weight:400}'
+    + '.wa i{display:block;width:0;height:0;font-size:0;line-height:0;border-style:solid;border-width:14px 0 14px 8px}.wa b{display:block;width:0;height:0;font-size:0;line-height:0;border-style:solid;border-width:14px 0 14px 5px}';
+  Object.keys(WK_CLR).forEach(function (k) {
+    var v = WK_CLR[k][0];
+    c += '.wa i.' + k + '{border-color:' + WK_CARD + ' ' + WK_CARD + ' ' + WK_CARD + ' ' + v + '}.wa b.' + k + '{border-color:' + v + ' ' + v + ' ' + v + ' ' + WK_CARD + '}';
+  });
+  return c + '.wc{background:' + WK_CARD + ';border-radius:14px;padding:11px 12px 12px}.wn{font-size:14.5px;font-weight:700;color:#393130;text-decoration:none}.ws{font-size:11.5px;color:#A89F94}'
+    + '.wb{display:inline-block;font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:10px}';
+}
+/* 一列步驟箭頭：做完的收成一格、目前／逾期節點放大寫步驟名和日期、後面最多 2 格，其餘 +n（同手機版） */
+function wkArrows_(inst) {
+  var ch = inst.ch, all = ch.nodes.filter(function (n) { return n.skip !== 'opt' && n.skip !== 'closed'; });
+  if (!all.length) return '';
+  var cur = ch.cur != null ? ch.nodes[ch.cur] : null;
+  var K = all.map(function (n) { return n.skip ? 'skip' : (n.firm && n.done ? 'done' : (n.firm && n.st === '逾期' ? 'od' : (n === cur ? 'cur' : 'fut'))); });
+  var items = [], j = 0;
+  while (j < all.length && (K[j] === 'done' || K[j] === 'skip')) j++;
+  if (j >= 2) items.push({ k: 'done', t: all[0].tp.no + '–' + all[j - 1].tp.no + ' ✓', no: all[j - 1].tp.no });
+  else if (j === 1) items.push({ k: 'done', t: String(all[0].tp.no), no: all[0].tp.no });
+  var last = -1; for (var x = j; x < all.length; x++) if (K[x] === 'od' || K[x] === 'cur') last = x;
+  if (last < 0) last = j - 1;
+  for (x = j; x < all.length; x++) {
+    if (x > last + 2) { items.push({ k: 'more', t: '+' + (all.length - x), no: all[x].tp.no }); break; }
+    var n = all[x];
+    if (K[x] === 'od' || K[x] === 'cur') items.push({ k: K[x], wide: true, t: n.tp.no + ' ' + n.tp.name, sub: n.e ? (K[x] === 'od' ? '逾期 ' : '') + md_(n.e) : (n.pred ? '還沒排' : ''), no: n.tp.no });
+    else items.push({ k: K[x], t: String(n.tp.no), no: n.tp.no });
+  }
+  var cells = '', hasWide = false;
+  items.forEach(function (it, i) {
+    var c = WK_CLR[it.k], nx = items[i + 1];
+    if (it.wide) hasWide = true;
+    cells += '<td' + (it.wide ? '' : ' width="' + Math.round(10 + 7.4 * String(it.t).length) + '"') + ' height="28" bgcolor="' + c[0] + '"' + (i === 0 ? ' style="border-radius:6px 0 0 6px"' : '') + '>'
+      + '<a href="' + wkLink_(inst, it.no) + '"' + (it.wide ? ' class="w"' : (it.k === 'more' ? ' class="m"' : '')) + ' style="color:' + c[1] + ';text-decoration:none;white-space:nowrap;overflow:hidden">'
+      + mailEsc_(it.t) + (it.sub ? '&nbsp; <small>' + mailEsc_(it.sub) + '</small>' : '') + '</a></td>'
+      + '<td width="8" bgcolor="' + WK_CARD + '"><i class="' + it.k + '"></i></td>'
+      + (nx ? '<td width="5" bgcolor="' + WK_CLR[nx.k][0] + '"><b class="' + nx.k + '"></b></td>' : '');
+  });
+  if (!hasWide) cells += '<td></td>';
+  return '<table role="presentation" class="wa" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>' + cells + '</tr></table>';
 }
 function weeklyReport(opt) {
   opt = opt && typeof opt === 'object' && !opt.triggerUid ? opt : {};
   var to = ownerEmail_(); if (!to) return '找不到擁有者';
-  var tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone(), today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
-  var recs = wkRows_(), D = wkData_(today, recs); if (!D) return '讀不到任務主表';
-  var ai = wkAI_(D), b4 = ai.ok ? ai.b4 : wkFixedB4_(D);
-  var names = {}; D.proj.forEach(function (p) { names[p.p] = p.short; });
-  if (!opt.test) wkSave_({ rep: D.P.rep, s: D.P.s, e: D.P.e, b4: b4, names: names, src: '週報信', ai: ai.ok ? ai.model : '固定格式：' + ai.why });
-  var html = wkMail_(D, b4, ai, !!opt.test);
-  MailApp.sendEmail({ to: to, subject: (opt.test ? '（測試）' : '') + '【工作管理系統】週報 ' + md_(D.P.s) + '～' + md_(D.P.e) + '（' + md_(D.P.rep) + ' 回報）',
-    htmlBody: html, body: b4 + '\n\n打開工作管理系統：' + CFG.SITE, name: '工作管理系統' });
-  return '已寄出（' + (ai.ok ? 'AI：' + ai.model : '固定格式：' + ai.why) + '）';
+  var T = readTasks_(); if (!T) return '讀不到任務主表';
+  var today = T.today, end = addD_(today, 6), list = wkProjects_(T, wkFlow_());
+  var html = wkMail_(T, list, !!opt.test);
+  var nOv = list.filter(function (i) { return i.stat.st === '逾期'; }).length;
+  var plain = list.map(function (i) {
+    var c = i.ch.cur != null ? i.ch.nodes[i.ch.cur] : null;
+    return '・' + nmP_(i.p) + '（' + i.stat.txt + '）' + (c ? '　第 ' + c.tp.no + ' 步 ' + c.tp.name + (i.ch.n ? '／共 ' + i.ch.n + ' 步' : '') : '');
+  }).join('\n');
+  MailApp.sendEmail({ to: to, subject: (opt.test ? '（測試）' : '') + '【工作管理系統】週報 ' + md_(today) + '（' + wdOf_(today) + '）手上案子 ' + list.length + ' 件' + (nOv ? '・逾期 ' + nOv : ''),
+    htmlBody: html, body: md_(today) + ' 手上案子：\n' + plain + '\n\n打開工作管理系統：' + CFG.SITE, name: '工作管理系統' });
+  return '已寄出（' + list.length + ' 個專案，信件 ' + Math.round(html.length / 1024) + ' KB）';
 }
-function wkMail_(D, b4, ai, test) {
-  var esc = mailEsc_, P = D.P;
-  var L = String(b4).replace(/\r/g, '').split('\n'), head = '', items = [], sum = [], inSum = false;
-  L.forEach(function (l, i) {
-    var s = l.trim();
-    if (!s) return;
-    if (/^總結回報[:：]/.test(s)) { inSum = true; sum.push(s.replace(/^總結回報[:：]\s*/, '')); return; }
-    if (inSum) { sum.push(s); return; }
-    if (i === 0 && /手上案子/.test(s)) { head = s.replace(/[:：]\s*$/, ''); return; }
-    var m = /^(\d{1,2})[.、．]\s*(.+)$/.exec(s);
-    if (m) items.push({ k: m[1], t: m[2] }); else if (items.length) items[items.length - 1].t += ' ' + s; else items.push({ k: '', t: s });
-  });
-  var card = function (x) {
-    var t = x.t, nm = '', tag = '', red = false, mm = /^([^：:]{1,24})[：:]\s*(.*)$/.exec(t);
-    if (mm) { nm = mm[1]; t = mm[2]; }
-    var tg = /[（(]\s*(已過\s*\d{1,2}\/\d{1,2}|\d{1,2}\/\d{1,2})\s*[）)]\s*$/.exec(t);
-    if (tg) { tag = tg[1].replace(/\s+/g, ' '); red = /已過/.test(tag); t = t.slice(0, tg.index).trim(); }
-    else if (/逾期\s*$/.test(t)) { red = true; tag = '逾期'; }
-    return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:10px;"><tr>'
-      + '<td style="background:' + (red ? '#FBEEEC' : '#F8F3EA') + ';border-radius:14px;padding:12px 14px 13px;">'
+function wkMail_(T, list, test) {
+  var esc = mailEsc_, today = T.today, end = addD_(today, 6);
+  var STC = { '逾期': ['#FFFFFF', '#B43E32'], '進行中': ['#487F80', '#DFEDEC'], '等待中': ['#776395', '#EAE6F2'], '未開始': ['#898985', '#EEEBE5'], '暫停': ['#A56B17', '#F3E8D6'] };
+  var cards = list.map(function (i) {
+    var c = STC[i.stat.st] || STC['未開始'], cur = i.ch.cur != null ? i.ch.nodes[i.ch.cur] : null;
+    var arw = wkArrows_(i), nS = i.ch.nodes.filter(function (n) { return n.skip !== 'opt' && n.skip !== 'closed'; }).length;
+    var sub = [i.cat, nS ? '共 ' + nS + ' 步' : ''].filter(function (x) { return x; }).join('・');
+    if (!arw) arw = '<a href="' + wkLink_(i, null) + '" style="display:block;margin-top:7px;font-size:12.5px;color:#8C8078;text-decoration:none;">'
+      + (i.ch.mixed ? '疑似多輪混在一起，打開系統整理 &rsaquo;' : '沒有流程步驟・' + i.open.length + ' 筆子任務還沒完成 &rsaquo;') + '</a>';
+    return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:10px"><tr><td class="wc" bgcolor="' + WK_CARD + '" style="padding:11px 12px 12px">'
       + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
-      + '<td valign="top" style="font-size:14.5px;font-weight:700;color:#393130;line-height:1.45;">' + (x.k ? '<span style="color:#B08A55;">' + esc(x.k) + '.</span>&nbsp;' : '') + esc(nm || '') + '</td>'
-      + (tag ? '<td valign="top" align="right" style="white-space:nowrap;padding-left:8px;"><span style="display:inline-block;font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:10px;background:' + (red ? '#B43E32' : '#DFEDEC') + ';color:' + (red ? '#FFFFFF' : '#2F6363') + ';">' + esc(tag) + '</span></td>' : '')
-      + '</tr></table>'
-      + '<div style="font-size:14.5px;line-height:1.7;color:#4A403C;margin-top:' + (nm ? 4 : 0) + 'px;">' + esc(t) + '</div></td></tr></table>';
-  };
-  var parsed = items.length >= 2;
-  var top = parsed
-    ? '<div style="margin-top:18px;font-size:13px;font-weight:700;letter-spacing:2px;color:#85372F;">' + esc(head || (md_(P.rep) + ' 手上案子')) + '</div>' + items.map(card).join('')
-      + (sum.length ? '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:14px;"><tr><td style="background:#F3ECDF;border-left:4px solid #9C443A;border-radius:14px;padding:13px 15px 14px;">'
-        + '<div style="font-size:13px;font-weight:700;letter-spacing:2px;color:#9C443A;">總結回報</div><div style="font-size:15px;line-height:1.8;color:#393130;margin-top:5px;">' + esc(sum.join('\n')).replace(/\n/g, '<br>') + '</div></td></tr></table>' : '')
-    : '<div style="margin-top:16px;font-size:15px;line-height:1.8;white-space:pre-wrap;">' + esc(b4).replace(/\n/g, '<br>') + '</div>';
-  var det = D.proj.filter(function (p) { return p.lines.length; }).map(function (p) {
-    var ln = p.lines.map(function (l) {
-      return '<div style="font-size:13px;line-height:1.65;color:' + (l.red ? '#B43E32' : '#4A403C') + ';padding-left:12px;margin-top:3px;">' + esc(l.t) + (l.n > 1 ? ' ×' + l.n : '') + '</div>';
-    }).join('');
-    return '<div style="margin-top:12px;"><div style="font-size:14px;font-weight:700;color:#393130;">&#9654;&nbsp;' + esc(p.short) + '</div>' + ln + '</div>';
+      + '<td valign="top" style="line-height:1.4"><a href="' + wkLink_(i, cur ? cur.tp.no : null) + '" class="wn" style="color:#393130;text-decoration:none">' + esc(nmP_(i.p)) + '</a>'
+      + (sub ? '<span class="ws">&nbsp;&nbsp;' + esc(sub) + '</span>' : '') + '</td>'
+      + '<td valign="top" align="right" style="white-space:nowrap;padding-left:8px"><span class="wb" style="background:' + c[1] + ';color:' + c[0] + '">' + esc(i.stat.txt) + '</span></td>'
+      + '</tr></table>' + arw + '</td></tr></table>';
   }).join('');
-  var dues = D.proj.filter(function (p) { return p.nx; }).slice(0, 20).map(function (p) {
-    return '<tr><td style="font-size:13px;color:#4A403C;padding:4px 0;border-bottom:1px solid #F0E8DC;">' + esc(p.short) + '</td><td align="right" style="font-size:13px;white-space:nowrap;padding:4px 0 4px 8px;border-bottom:1px solid #F0E8DC;color:' + (p.ov ? '#B43E32' : '#2F6363') + ';">' + (p.ov ? '已過 ' + md_(p.ov) : md_(p.nx)) + '</td></tr>';
+  // 下週預計進度：下週（今天～6 天後）預計完成、還沒做完的子任務
+  var nxt = list.map(function (i) {
+    var ev = i.open.filter(function (t) { return t.st !== '暫停' && t.e && t.e >= today && t.e <= end; }).sort(function (a, b) { return a.e < b.e ? -1 : 1; });
+    return { i: i, ev: ev };
+  }).filter(function (x) { return x.ev.length; }).sort(function (a, b) { return a.ev[0].e < b.ev[0].e ? -1 : 1; });
+  var nxtH = nxt.map(function (x) {
+    return '<div style="margin-top:10px;"><a href="' + wkLink_(x.i, x.ev[0].stp || null) + '" style="font-size:14px;font-weight:700;color:#393130;text-decoration:none;">&#9654;&nbsp;' + esc(nmP_(x.i.p)) + '</a>'
+      + x.ev.map(function (t) { return '<div style="font-size:13.5px;color:#4A403C;padding-left:14px;line-height:1.65;">' + esc(t.n) + '<span style="color:#2F6363;white-space:nowrap;">（' + md_(t.e) + ' 週' + wdOf_(t.e) + '）</span></div>'; }).join('') + '</div>';
   }).join('');
-  var evs = D.proj.filter(function (p) { return p.ev.length; }).map(function (p) {
-    return '<div style="margin-top:8px;"><div style="font-size:13.5px;font-weight:700;color:#393130;">&#9654;&nbsp;' + esc(p.short) + '</div>'
-      + p.ev.map(function (e) { return '<div style="font-size:13px;color:#4A403C;padding-left:12px;line-height:1.6;">' + esc(e.n) + '（' + md_(e.d) + '）</div>'; }).join('') + '</div>';
-  }).join('');
-  var sec = function (t, html) { return html ? '<div style="height:1px;line-height:1px;background:#EFE7DB;margin:24px 0 2px;">&nbsp;</div><div style="font-size:13px;font-weight:700;letter-spacing:2px;color:#85372F;margin-top:14px;">' + t + '</div>' + html : ''; };
-  var body = top
-    + sec('本期明細', det)
-    + sec('預計完成時間', dues ? '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:6px;">' + dues + '</table>' : '')
-    + sec('下週進度（' + md_(P.rep) + '～' + md_(addD_(P.rep, 6)) + '）', evs);
+  var nOv = list.filter(function (i) { return i.stat.st === '逾期'; }).length, nEv = nxt.reduce(function (a, x) { return a + x.ev.length; }, 0);
+  var sec = function (t, note, h) { return '<div style="font-size:13px;font-weight:700;letter-spacing:2px;color:#85372F;margin-top:18px;">' + t + '</div>' + (note ? '<div style="font-size:12px;color:#A89F94;margin-top:3px;">' + note + '</div>' : '') + h; };
+  var body = sec('手上案子', '點專案名稱或箭頭，會打開系統跳到那一步', cards || '<div style="font-size:14px;color:#726963;margin-top:8px;">目前沒有進行中的專案</div>')
+    + '<div style="height:1px;line-height:1px;background:#EFE7DB;margin:24px 0 2px;">&nbsp;</div>'
+    + sec('下週預計進度（' + md_(today) + '～' + md_(end) + '）', '', nxtH || '<div style="font-size:14px;color:#726963;margin-top:8px;">下週沒有預計完成的子任務</div>');
   return mailFrame_({
-    pre: (items[0] ? items[0].t : b4).replace(/\s+/g, ' ').slice(0, 90),
-    head: mailHead_((test ? '測試・' : '') + '週報・' + md_(P.s) + '～' + md_(P.e), md_(P.rep) + ' 手上案子',
-      (ai.ok ? 'AI 依本期回報撰寫（' + esc(ai.model) + '）' : '先用固定格式（' + esc(ai.why) + '）') + '・可在電腦版【產出週報】時修改', ''),
+    css: wkCss_(),
+    pre: '手上案子 ' + list.length + ' 件' + (nOv ? '・逾期 ' + nOv : '') + '・下週預計完成 ' + nEv + ' 筆',
+    head: mailHead_((test ? '測試・' : '') + '週報・' + md_(today) + '（' + wdOf_(today) + '）', '手上案子 ' + list.length + ' 件',
+      (nOv ? '其中 ' + nOv + ' 件有逾期・' : '') + '下週預計完成 ' + nEv + ' 筆子任務', ''),
     body: body,
     cta: { url: CFG.SITE, text: '打開工作管理系統' },
-    foot: '每週二 13:20 自動寄出，只寄給你。<br>這份 B4 已存進試算表〈週報信〉；在電腦版按【產出週報】會直接帶入，改完存檔後下週照你改過的寫。'
+    foot: '每週二 13:20 自動寄出，只寄給你。<br>依〈任務主表〉最後儲存的內容整理；沒按「儲存」的改動不會出現在信裡。'
   });
 }
