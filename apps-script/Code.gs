@@ -1063,8 +1063,8 @@ function weeklyReport(opt) {
   MailApp.sendEmail({ to: to, subject: m.subject, htmlBody: m.html, body: m.plain, name: '工作管理系統' });
   return '已寄出（' + list.length + ' 個專案，信件 ' + Math.round(m.html.length / 1024) + ' KB）';
 }
-/* 週報信。o.arrows＝手上案子（步驟箭頭）、o.fwd＝後 7 天預計完成、o.back＝前 7 天做完了什麼；
-   o.sub＝主管訂閱的週報（標題寫「毓萱的工作進度」，信尾是訂閱說明） */
+/* 週報信：最上面「手上案子」（步驟箭頭），下面 o.fwd＝下週預計（擁有者固定這個）或 o.back＝前 7 天已完成。
+   o.sub＝主管訂閱的週報：開頭寫「毓萱的工作進度」＋前 7 天完成幾筆、回報幾則・手上案子幾件（不管下面放哪一段都一樣），信尾是訂閱說明 */
 function wkMail_(T, list, o) {
   o = o || {};
   var esc = mailEsc_, today = T.today, end = addD_(today, 6), from = addD_(today, -7), to = addD_(today, -1), me = ownerName_(), sub = o.sub;
@@ -1092,7 +1092,7 @@ function wkMail_(T, list, o) {
       + x.ev.map(function (t) { return '<div style="font-size:13.5px;color:#4A403C;padding-left:14px;line-height:1.65;">' + esc(t.n) + '<span style="color:#2F6363;white-space:nowrap;">（' + md_(t.e) + ' 週' + wdOf_(t.e) + '）</span></div>'; }).join('') + '</div>';
   }).join('');
   // 前 7 天做完了什麼：完成的子任務＋寫的工作回報
-  var back = o.back ? wkDone_(T, from, to) : [], nDone = 0, nWr = 0;
+  var back = (o.back || sub) ? wkDone_(T, from, to) : [], nDone = 0, nWr = 0;
   var backH = back.map(function (x) {
     return '<div style="margin-top:11px;"><a href="' + wkLink_(x, null) + '" style="font-size:14px;font-weight:700;color:#393130;text-decoration:none;">&#9654;&nbsp;' + esc(nmP_(x.p)) + '</a>'
       + x.items.map(function (it) {
@@ -1106,12 +1106,13 @@ function wkMail_(T, list, o) {
   var sec = function (t, note, h) { return '<div style="font-size:13px;font-weight:700;letter-spacing:2px;color:#85372F;margin-top:18px;">' + t + '</div>' + (note ? '<div style="font-size:12px;color:#A89F94;margin-top:3px;">' + note + '</div>' : '') + h; };
   var empty = function (t) { return '<div style="font-size:14px;color:#726963;margin-top:8px;">' + t + '</div>'; };
   var parts = [];
-  if (o.back) parts.push(sec('前 7 天做完了什麼（' + md_(from) + '～' + md_(to) + '）', '', backH || empty('這段期間沒有完成的子任務，也沒有新的工作回報')));
   if (o.arrows) parts.push(sec('手上案子', '點專案名稱或箭頭，會打開系統跳到那一步', cards || empty('目前沒有進行中的專案')));
-  if (o.fwd) parts.push(sec((sub ? '後 7 天預計完成' : '下週預計進度') + '（' + md_(today) + '～' + md_(end) + '）', '', nxtH || empty('這段期間沒有預計完成的子任務')));
+  if (o.back) parts.push(sec('前 7 天已完成（' + md_(from) + '～' + md_(to) + '）', '完成的子任務，和寫的工作回報', backH || empty('這段期間沒有完成的子任務，也沒有新的工作回報')));
+  if (o.fwd) parts.push(sec((sub ? '下週預計待辦' : '下週預計進度') + '（' + md_(today) + '～' + md_(end) + '）', '', nxtH || empty('這段期間沒有預計完成的子任務')));
   var body = parts.join('<div style="height:1px;line-height:1px;background:#EFE7DB;margin:24px 0 2px;">&nbsp;</div>');
   var kick = (o.test ? (sub ? '試寄・' : '測試・') : '') + '週報・' + md_(today) + '（' + wdOf_(today) + '）';
-  var subLine = [o.back ? '前 7 天完成 ' + nDone + ' 筆、回報 ' + nWr + ' 則' : '', o.arrows ? '手上案子 ' + list.length + ' 件' + (nOv ? '（' + nOv + ' 件逾期）' : '') : '', o.fwd ? (sub ? '後 7 天' : '下週') + '預計完成 ' + nEv + ' 筆' : ''].filter(function (x) { return x; }).join('・');
+  var subLine = sub ? '前 7 天完成 ' + nDone + ' 筆、回報 ' + nWr + ' 則・手上案子 ' + list.length + ' 件' + (nOv ? '（' + nOv + ' 件逾期）' : '')
+    : '手上案子 ' + list.length + ' 件' + (nOv ? '（' + nOv + ' 件逾期）' : '') + '・下週預計完成 ' + nEv + ' 筆';
   var html = mailFrame_({
     css: wkCss_(),
     pre: subLine,
@@ -1126,7 +1127,7 @@ function wkMail_(T, list, o) {
   }).join('\n');
   return {
     subject: (o.test ? (sub ? '（試寄）' : '（測試）') : '') + '【工作管理系統】週報 ' + md_(today) + '（' + wdOf_(today) + '）'
-      + (sub ? me + '的工作進度' + (o.back ? '・前 7 天完成 ' + nDone + ' 筆' : '') : '手上案子 ' + list.length + ' 件' + (nOv ? '・逾期 ' + nOv : '')),
+      + (sub ? me + '的工作進度・前 7 天完成 ' + nDone + ' 筆' : '手上案子 ' + list.length + ' 件' + (nOv ? '・逾期 ' + nOv : '')),
     html: html, plain: (sub ? me + '的' : '') + '週報 ' + md_(today) + '\n' + plain + '\n\n打開工作管理系統：' + CFG.SITE
   };
 }
@@ -1194,12 +1195,13 @@ function isWorkday_(day) { var w = new Date(day + 'T12:00:00Z').getUTCDay(); ret
 /* ======================= 主管訂閱：每日回報／週報 =======================
    〈訂閱〉每位主管每種最多一列。信只寄給那位主管本人；其他主管看不到誰有訂閱。
    時間最早 10:30（擁有者早上先更新進度），每 10 分鐘檢查一次，所以會在設定的時間之後 10 分鐘內寄到 */
-var SUB_HDR = ['信箱', '名稱', '類型', '啟用', '星期（1＝週一）', '時間', '前 7 天做完了什麼', '後 7 天預計完成', '專案箭頭', '最後寄出', '退訂碼（勿改）', '建立時間', '更新時間'];
+var SUB_HDR = ['信箱', '名稱', '類型', '啟用', '星期（1＝週一）', '時間', '前 7 天已完成', '下週預計待辦', '專案箭頭', '最後寄出', '退訂碼（勿改）', '建立時間', '更新時間'];
 var SUB_TIMES = (function () { var a = []; for (var h = 10; h <= 18; h++) ['00', '30'].forEach(function (m) { var x = (h < 10 ? '0' : '') + h + ':' + m; if (x >= '10:30' && x <= '18:00') a.push(x); }); return a; })();
-var SUB_DEF = { daily: { time: '11:00' }, weekly: { wd: 2, time: '16:00', back: true, fwd: false, arrows: true } };
+var SUB_DEF = { daily: { time: '11:00' }, weekly: { wd: 2, time: '16:00', below: 'back' } };   // 週報：箭頭在最上面，下面放 back＝前 7 天已完成／fwd＝下週預計待辦
 var SUB_KIND = { daily: '每日回報', weekly: '週報' };
 function subSheet_() {
   var sh = sheet_(CFG.SUB, SUB_HDR);
+  sh.getRange(1, 1, 1, SUB_HDR.length).setValues([SUB_HDR]).setFontWeight('bold');
   sh.getRange('F:F').setNumberFormat('@'); sh.getRange('J:K').setNumberFormat('@');
   return sh;
 }
@@ -1221,9 +1223,8 @@ function subCfg_(kind, c) {
   var d = SUB_DEF[kind], time = SUB_TIMES.indexOf(String(c.time)) >= 0 ? String(c.time) : d.time;
   if (kind === 'daily') return { time: time };
   var wd = Math.round(+c.wd); if (!(wd >= 1 && wd <= 7)) wd = d.wd;
-  var x = { wd: wd, time: time, back: c.back == null ? d.back : !!c.back, fwd: c.fwd == null ? d.fwd : !!c.fwd, arrows: c.arrows == null ? d.arrows : !!c.arrows };
-  if (!x.back && !x.fwd && !x.arrows) x.back = x.arrows = true;      // 至少要有一段內容
-  return x;
+  var below = c.below === 'fwd' || c.below === 'back' ? c.below : (c.fwd && !c.back ? 'fwd' : d.below);   // 舊格式（back／fwd 勾選）也認得
+  return { wd: wd, time: time, below: below };
 }
 function subDesc_(kind, c) { return kind === 'daily' ? '每個工作天 ' + c.time : '每週' + '一二三四五六日'.charAt(c.wd - 1) + ' ' + c.time; }
 function isoWd_(day) { var w = new Date(day + 'T12:00:00Z').getUTCDay(); return w === 0 ? 7 : w; }
@@ -1251,7 +1252,7 @@ function subSave_(who, kind, on, c) {
   try {
     var sh = subSheet_(), x = subRows_().filter(function (r) { return r.email === who.email && r.kind === kind; })[0], now = new Date();
     var vals = [who.email, who.name || '', SUB_KIND[kind], on ? '是' : '否', kind === 'weekly' ? c.wd : '', c.time,
-      kind === 'weekly' ? (c.back ? '是' : '否') : '', kind === 'weekly' ? (c.fwd ? '是' : '否') : '', kind === 'weekly' ? (c.arrows ? '是' : '否') : ''];
+      kind === 'weekly' ? (c.below === 'back' ? '是' : '否') : '', kind === 'weekly' ? (c.below === 'fwd' ? '是' : '否') : '', kind === 'weekly' ? '是' : ''];
     if (x) { sh.getRange(x.row, 1, 1, 9).setValues([vals]); sh.getRange(x.row, 13).setValue(now); }
     else if (on) {
       var code = Utilities.getUuid().replace(/-/g, '').slice(0, 24), row = sh.getLastRow() + 1;
@@ -1267,7 +1268,7 @@ function subMail_(kind, cfg, who, o, T, list) {
   var sub = { kind: kind, desc: subDesc_(kind, cfg), code: row && row.on && !o.preview && !o.test ? row.code : '', preview: !!o.preview };
   if (kind === 'daily') return digestMail_(T, { sub: sub, test: o.test });
   list = list || wkProjects_(T, wkFlow_(T.today));
-  return wkMail_(T, list, { sub: sub, test: o.test, back: cfg.back, fwd: cfg.fwd, arrows: cfg.arrows });
+  return wkMail_(T, list, { sub: sub, test: o.test, arrows: true, back: cfg.below !== 'fwd', fwd: cfg.below === 'fwd' });
 }
 function subUnsubUrl_(code) {
   if (!code) return '';
