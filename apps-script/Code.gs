@@ -14,7 +14,8 @@ var CFG = {
   ACC: '帳號', STAGE: '暫存區', STAGE_DATA: '暫存資料', NOTES: '主管意見',
   CHUNK: 40000,
   SITE: 'https://e0976305679-lgtm.github.io/work-manager/',
-  LOGO: 'https://e0976305679-lgtm.github.io/work-manager/mail-logo.png'
+  LOGO: 'https://e0976305679-lgtm.github.io/work-manager/mail-logo.png',
+  SUB: '訂閱', BAK: '合併前備份'
 };
 
 /* setup() 第一次執行時寫進〈帳號〉頁的名單。存放庫裡永遠留空，只在貼進 Apps Script 時填。
@@ -50,8 +51,10 @@ function setup() {
       }
     }
   }
-  installDigest_();   // 每天早上 8 點寄「今日待辦＋已逾期」給擁有者（也讓「排程」權限在授權時一起給）
+  installDigest_();   // 每個工作天早上 8 點寄「今日待辦＋已逾期」給擁有者（也讓「排程」權限在授權時一起給）
   installWeekly_();   // 每週二 13:20 寄週報信給擁有者
+  subSheet_();        // 主管訂閱（每日回報／週報）
+  installSub_();      // 每 10 分鐘看一次有沒有該寄的訂閱信
   return '設定完成';
 }
 function sheet_(name, header) {
@@ -67,7 +70,11 @@ function sheet_(name, header) {
 function mailScopeProbe_() { return MailApp.getRemainingDailyQuota(); }
 
 /* ======================= 入口 ======================= */
-function doGet() { return out_({ ok: true, app: '工作管理系統', v: 19 }); }
+function doGet(e) {
+  var code = e && e.parameter && e.parameter.unsub;
+  if (code) return unsubPage_(String(code));
+  return out_({ ok: true, app: '工作管理系統', v: 19 });
+}
 function doPost(e) {
   var req;
   try { req = JSON.parse(e.postData.contents); } catch (err) { return out_({ ok: false, err: 'bad_json' }); }
@@ -324,7 +331,30 @@ var API = {
   },
   ai: function (req, who) { needEdit_(who); return aiCall_(req); },
   aiTest: function (req, who) { needEdit_(who); return { ok: true, lines: aiTest_(req) }; },
-  notes: function (req, who) { return { ok: true, notes: (who.role === '編輯' && req.preview) ? [] : notesFor_(who) }; }
+  notes: function (req, who) { return { ok: true, notes: (who.role === '編輯' && req.preview) ? [] : notesFor_(who) }; },
+  /* 主管訂閱：只讀寫自己那一列；擁有者（預覽主管畫面時）只能看預覽、試寄給自己 */
+  subGet: function (req, who) { return { ok: true, sub: subState_(who) }; },
+  subSet: function (req, who) {
+    if (who.role !== '檢視') return { ok: false, err: 'sub_owner' };
+    var kind = req.kind === 'daily' ? 'daily' : (req.kind === 'weekly' ? 'weekly' : '');
+    if (!kind) return { ok: false, err: 'bad_kind' };
+    subSave_(who, kind, !!req.on, subCfg_(kind, req.cfg || {}));
+    return { ok: true, sub: subState_(who) };
+  },
+  subPreview: function (req, who) {
+    var kind = req.kind === 'daily' ? 'daily' : 'weekly', cfg = subCfg_(kind, req.cfg || {});
+    var m = subMail_(kind, cfg, who, { preview: true });
+    return { ok: true, subject: m.subject, html: m.html, next: subNext_({ kind: kind, wd: cfg.wd, time: cfg.time }, new Date()), desc: subDesc_(kind, cfg) };
+  },
+  subTest: function (req, who) {
+    var c = CacheService.getScriptCache(), k = 'subT_' + who.email, n = +(c.get(k) || 0);
+    if (n >= 5) return { ok: false, err: 'sub_limit' };
+    c.put(k, String(n + 1), 3600);
+    var kind = req.kind === 'daily' ? 'daily' : 'weekly', cfg = subCfg_(kind, req.cfg || {});
+    var m = subMail_(kind, cfg, who, { test: true });
+    MailApp.sendEmail({ to: who.email, subject: m.subject, htmlBody: m.html, body: m.plain, name: '工作管理系統' });
+    return { ok: true, to: who.email };
+  }
 };
 
 /* ======================= 檢視模式與主管意見 ======================= */
@@ -472,7 +502,8 @@ function installDigest_() {
   ScriptApp.getProjectTriggers().forEach(function (tr) { if (tr.getHandlerFunction() === 'dailyDigest') ScriptApp.deleteTrigger(tr); });
   ScriptApp.newTrigger('dailyDigest').timeBased().everyDays(1).atHour(8).nearMinute(0).inTimezone('Asia/Taipei').create();
 }
-/* 讀〈任務主表〉並用今天的日期重算狀態（照狀態欄公式），每日信與週報信共用 */
+/* 讀〈任務主表〉並用今天的日期重算狀態（照狀態欄公式），每日信與週報信共用。
+   「前面步驟沒做完 → 等待中」只看同一個流程鍵：每月合併的專案（業績報表）裡各條週期任務互不等待 */
 function readTasks_() {
   var ss = SpreadsheetApp.getActive(), tz = ss.getSpreadsheetTimeZone(), sh = ss.getSheetByName('任務主表'); if (!sh) return null;
   var v = sh.getDataRange().getValues(), hr = -1, col = {};
@@ -499,7 +530,7 @@ function readTasks_() {
     if (t.pause) t.st = '暫停';
     else if (t.g >= 100) t.st = '已完成';
     else if (t.wait) t.st = '等待中';
-    else if (t.g === 0 && rows.some(function (x) { return x.cat === t.cat && x.p === t.p && x.stp < t.stp && x.g < 100 && !x.close; })) t.st = '等待中';
+    else if (t.g === 0 && rows.some(function (x) { return x.cat === t.cat && x.p === t.p && x.fk === t.fk && x.stp < t.stp && x.g < 100 && !x.close; })) t.st = '等待中';
     else if (t.e && today > t.e) t.st = '逾期';
     else t.st = t.g > 0 ? '進行中' : '未開始';
   });
@@ -512,11 +543,18 @@ function wdOf_(dateStr) { return '日一二三四五六'.charAt(new Date(dateStr
 function addD_(s, n) { var t = new Date(s + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
 
 /* 每日信：上面三格【已逾期】【今日到期】【進行中】，點一下跳到下面那一張字卡（Gmail 網頁版、Android 都能跳）。
-   不再左右滑：Gmail 手機版往左右滑會換到上一封／下一封信。test＝寄一封標「測試」的 */
+   只在工作天寄：週六日和〈假日表〉的日子不寄。test＝不管哪一天，立刻寄一封標「測試」的 */
 function dailyDigest(test) {
   test = test === true;
   var to = ownerEmail_(); if (!to) return;
   var T = readTasks_(); if (!T) return;
+  if (!test && !isWorkday_(T.today)) return;
+  var m = digestMail_(T, { test: test });
+  MailApp.sendEmail({ to: to, subject: m.subject, htmlBody: m.html, body: m.plain, name: '工作管理系統' });
+}
+/* 今日待辦信。o.sub＝主管訂閱的每日回報（{kind,desc,code}）：同一份內容，標題寫「毓萱的今日待辦」，信尾是訂閱說明 */
+function digestMail_(T, o) {
+  o = o || {};
   var rows = T.rows, today = T.today;
   var over = rows.filter(function (t) { return t.st === '逾期'; }).sort(function (a, b) { return a.e < b.e ? -1 : 1; });
   var due = rows.filter(function (t) { return t.e === today && t.st !== '已完成' && t.st !== '暫停' && t.st !== '逾期'; });
@@ -524,7 +562,7 @@ function dailyDigest(test) {
     .sort(function (a, b) { return a.e < b.e ? -1 : 1; });
   var wd = wdOf_(today), md = md_;
   var dd = function (a, b) { return Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 864e5); };
-  var esc = mailEsc_, me = ownerName_();
+  var esc = mailEsc_, me = ownerName_(), sub = o.sub;
   var COL = { '逾期': '#B43E32', '進行中': '#487F80', '等待中': '#776395', '未開始': '#898985' };
   var BG = { '逾期': '#F7E1DE', '進行中': '#DFEDEC', '等待中': '#EAE6F2', '未開始': '#EEEBE5' };
   var pill = function (t) { return '<span style="display:inline-block;font-size:11px;font-weight:700;padding:1px 8px;border-radius:9px;background:' + (BG[t.st] || '#EEEBE5') + ';color:' + (COL[t.st] || '#393130') + ';">' + t.st + (t.g ? ' ' + Math.round(t.g) + '%' : '') + '</span>'; };
@@ -561,15 +599,20 @@ function dailyDigest(test) {
     + card('v19-over', '已逾期', '#B43E32', '#FBEEEC', over, function (t) { return '<b>逾期 ' + dd(t.e, today) + ' 天</b><br><span style="color:#8C8078;">預計 ' + md(t.e) + '</span>'; }, '沒有逾期的任務 🎉')
     + card('v19-due', '今日到期', '#85372F', '#F6F0E6', due, function (t) { return pill(t); }, '今天沒有到期的任務')
     + card('v19-on', '進行中', '#487F80', '#EAF3F2', on, function (t) { return pill(t) + '<br><span style="color:#8C8078;">' + md(t.s) + ' – ' + md(t.e) + '</span>'; }, '今天沒有在期間內的任務');
+  var n = due.length + on.length, who = sub ? esc(me) + '的' : '';
   var html = mailFrame_({
     pre: '已逾期 ' + over.length + '・今日到期 ' + due.length + '・進行中 ' + on.length,
-    head: mailHead_((test ? '測試・' : '') + md(today) + '（' + wd + '）早安', '今日待辦 ' + (due.length + on.length) + '<span style="color:#C9BBAE;font-weight:400;">　|　</span>已逾期 ' + over.length, '依〈任務主表〉最後儲存的內容整理', ''),
+    head: mailHead_((o.test ? (sub ? '試寄・' : '測試・') : '') + md(today) + '（' + wd + '）' + (sub ? '每日回報' : '早安'),
+      who + '今日待辦 ' + n + '<span style="color:#C9BBAE;font-weight:400;">　|　</span>已逾期 ' + over.length,
+      sub ? '依' + esc(me) + '最後儲存的進度整理' : '依〈任務主表〉最後儲存的內容整理', ''),
     body: body,
     cta: { url: CFG.SITE, text: '打開工作管理系統' },
-    foot: '這封信每天早上 8 點左右自動寄出，只寄給你。<br>沒按「儲存」的改動不會出現在信裡。'
+    foot: sub ? subFoot_(sub) : '這封信每個工作天早上 8 點左右自動寄出（週末、國定假日不寄），只寄給你。<br>沒按「儲存」的改動不會出現在信裡。'
   });
-  MailApp.sendEmail({ to: to, subject: (test ? '（測試・點選字卡）' : '') + '【工作管理系統】' + md(today) + '（' + wd + '）今日待辦 ' + (due.length + on.length) + '・已逾期 ' + over.length,
-    htmlBody: html, body: '今日待辦 ' + (due.length + on.length) + '，已逾期 ' + over.length + '。打開：' + CFG.SITE, name: '工作管理系統' });
+  return {
+    subject: (o.test ? (sub ? '（試寄）' : '（測試）') : '') + '【工作管理系統】' + md(today) + '（' + wd + '）' + (sub ? me + '的' : '') + '今日待辦 ' + n + '・已逾期 ' + over.length,
+    html: html, plain: (sub ? me + '的' : '') + '今日待辦 ' + n + '，已逾期 ' + over.length + '。打開：' + CFG.SITE
+  };
 }
 /* 手動執行：寄一封測試版每日信（看點上面三格能不能跳到字卡） */
 function testDigest() { dailyDigest(true); }
@@ -813,7 +856,7 @@ function wkGrid_(name, need) {
   }
   return null;
 }
-function wkFlow_() {
+function wkFlow_(today) {
   var steps = {}, rules = [], G = wkGrid_('循環步驟表', ['類別', '步驟號']);
   if (G) {
     var ci = G.col(['類別']), ni = G.col(['步驟號']), mi = G.col(['步驟名稱']), ki = G.col(['節點類型']);
@@ -825,11 +868,11 @@ function wkFlow_() {
   }
   var R = wkGrid_('週期任務', ['任務名稱']);
   if (R) {
-    var n = R.col(['任務名稱']), tg = R.col(['觸發型態']), ty = R.col(['週期類型']), dc = R.col(['週幾/每月幾號', '週幾／每月幾號', '週幾']), ca = R.col(['對應類別']), rg = R.col(['展開步驟範圍']);
+    var n = R.col(['任務名稱']), tg = R.col(['觸發型態']), ty = R.col(['週期類型']), dc = R.col(['週幾/每月幾號', '週幾／每月幾號', '週幾']), ca = R.col(['對應類別']), rg = R.col(['展開步驟範圍']), bu = R.col(['每月合併']);
     var LIM = { '每週': [1, 7], '每月': [1, 31], '每月第N工作天': [1, 23], '每季': [1, 31] };
     R.rows.forEach(function (r) {
       var g = function (i) { return i >= 0 ? String(r[i] == null ? '' : r[i]).trim() : ''; };
-      var x = { name: g(n), trig: g(tg), type: g(ty), day: parseFloat(g(dc)), cat: g(ca), rng: g(rg) }; if (!x.name) return;
+      var x = { name: g(n), trig: g(tg), type: g(ty), day: parseFloat(g(dc)), cat: g(ca), rng: g(rg), bundle: /^(是|y|yes|true|1|✓|v)$/i.test(g(bu)) }; if (!x.name) return;
       var ok = ['單日到期', '日期起跑循環', '事件起跑循環'].indexOf(x.trig) >= 0 && ['每週', '每月', '每月第N工作天', '每季', '遇到才開始'].indexOf(x.type) >= 0;
       if (ok && !(x.trig === '事件起跑循環' || x.type === '遇到才開始')) { var L = LIM[x.type]; if (isNaN(x.day) || x.day !== Math.floor(x.day) || x.day < L[0] || x.day > L[1]) ok = false; }
       var sm = steps[x.cat] || []; if (ok && !sm.length) ok = false;
@@ -840,7 +883,7 @@ function wkFlow_() {
       if (ok) rules.push(x);
     });
   }
-  return { steps: steps, rules: rules };
+  return { steps: steps, rules: rules, today: today || Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd') };
 }
 function wkAgg_(ts) {
   if (ts.every(function (t) { return t.st === '已完成'; })) return '已完成';
@@ -861,7 +904,13 @@ function wkChain_(inst, FL) {
     if (r.cat !== inst.cat || inst.p.indexOf(r.name + '（') !== 0 || !/^\d{4}-\d{2}-\d{2}/.test(inst.p.slice(r.name.length + 1))) return;
     if (!rule || r.name.length > rule.name.length) rule = r;
   });
-  if (rule && rule.rng) sm = sm.filter(function (s) { return s.no >= rule.a && s.no <= rule.b; });
+  // 每月合併的專案（例：202612業績報表）：類別裡所有「每月合併」規則的步驟都列出來，步驟之間互不等待
+  var bundle = (/^\d{6}/.test(inst.p) && inst.p.slice(6) === inst.cat && FL.rules.some(function (r) { return r.bundle && r.cat === inst.cat; }))
+    || inst.tasks.some(function (t) { var m = /^(.*)\|(\d{4}-\d{2}-\d{2})(·\d+)?$/.exec(t.fk || ''); return !!m && FL.rules.some(function (r) { return r.bundle && r.cat === inst.cat && r.name === m[1]; }); });
+  if (bundle) {
+    var br = FL.rules.filter(function (r) { return r.bundle && r.cat === inst.cat; });
+    sm = sm.filter(function (s) { return br.some(function (r) { return !r.rng || (s.no >= r.a && s.no <= r.b); }); });
+  } else if (rule && rule.rng) sm = sm.filter(function (s) { return s.no >= rule.a && s.no <= rule.b; });
   var inR = {}, by = {}, extras = [], closed = false;
   sm.forEach(function (s) { inR[s.no] = 1; });
   inst.tasks.forEach(function (t) {
@@ -884,7 +933,7 @@ function wkChain_(inst, FL) {
       });
     }
   }
-  if (endDay && later.length) return { nodes: [], extras: [], closed: closed, roundDone: false, cur: null, mixed: true, n: sm.length };
+  if (!bundle && endDay && later.length) return { nodes: [], extras: [], closed: closed, roundDone: false, cur: null, mixed: true, n: sm.length };
   var maxL = 0; Object.keys(by).forEach(function (k) { if (+k > maxL) maxL = +k; });
   var openT = ts.filter(function (t) { return t.st !== '已完成' && !t.close; });
   var pausedAll = openT.length > 0 && openT.every(function (t) { return t.st === '暫停'; });
@@ -898,6 +947,7 @@ function wkChain_(inst, FL) {
     }
     if (closed) { nodes.push({ tp: tp, skip: 'closed' }); return; }
     if (tp.kind === '選配') { nodes.push({ tp: tp, skip: 'opt' }); return; }
+    if (bundle) { nodes.push({ tp: tp, plan: true }); return; }          // 這個月還沒排：等那條週期任務到期再排入
     if (tp.no < maxL) { nodes.push({ tp: tp, gap: true }); return; }
     nodes.push(pausedAll ? { tp: tp, hold: true } : { tp: tp, pred: true });
   });
@@ -905,9 +955,27 @@ function wkChain_(inst, FL) {
   var extrasOpen = extras.filter(function (t) { return t.st !== '已完成' && !t.close; });
   var cur = null;
   for (var j = 0; j < nodes.length; j++) { var x = nodes[j]; if (x.skip || x.gap || (x.firm && x.done)) continue; cur = j; break; }
-  return { nodes: nodes, extras: extras, closed: closed, roundDone: closed || (!remaining.length && !extrasOpen.length), cur: cur, mixed: false, n: sm.length };
+  var done = closed || (!remaining.length && !extrasOpen.length);
+  if (bundle) {
+    // 目前節點＝第一個還沒做完的已排步驟；都做完了才指向還沒排的步驟。月份過了、排進來的都做完就算完成
+    cur = null;
+    for (j = 0; j < nodes.length; j++) if (nodes[j].firm && !nodes[j].done) { cur = j; break; }
+    if (cur == null) for (j = 0; j < nodes.length; j++) if (nodes[j].plan) { cur = j; break; }
+    var landedOpen = ts.some(function (t) { return !t.skip && !t.close && t.st !== '已完成'; });
+    done = !landedOpen && (wkMonthOver_(inst, FL.today) || !nodes.some(function (n) { return n.plan; }));
+  }
+  return { nodes: nodes, extras: extras, closed: closed, roundDone: done, cur: cur, mixed: false, n: sm.length, bundle: bundle };
 }
-/* 案子清單＋狀態徽章（同手機版專案總覽：已完成的不列；逾期在前，其餘依日期） */
+/* 每月合併的專案：月份（名稱開頭 YYYYMM，沒有就看流程鍵的日期）已經過完了嗎 */
+function wkMonthOver_(inst, today) {
+  var m = /^(\d{4})(\d{2})/.exec(inst.p), ym = m ? m[1] + '-' + m[2] : '';
+  if (!ym) inst.tasks.forEach(function (t) { var f = /\|(\d{4}-\d{2})-\d{2}/.exec(t.fk || ''); if (f && f[1] > ym) ym = f[1]; });
+  if (!ym) return false;
+  var last = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).toISOString().slice(0, 10);
+  return today > last;
+}
+/* 案子清單＋狀態徽章（同手機版專案總覽：已完成的不列；逾期在前，其餘依日期）。
+   流程只有 1～2 步的標 small：不畫成一張卡，收成最下面一行小字 */
 function wkProjects_(T, FL) {
   var g = {}, out = [];
   T.all.forEach(function (t) { if (!t.p) return; var k = t.cat + '\u0001' + t.p; (g[k] = g[k] || { cat: t.cat, p: t.p, tasks: [] }).tasks.push(t); });
@@ -924,7 +992,10 @@ function wkProjects_(T, FL) {
     else if (by('進行中').length) { sx = first(by('進行中'), e); inst.stat = { st: '進行中', txt: '進行中' + (sx ? ' ' + md_(sx) : ''), r: 1, d: sx }; }
     else if (by('等待中').length) { sx = first(by('等待中'), e); inst.stat = { st: '等待中', txt: '等待中' + (sx ? ' ' + md_(sx) : ''), r: 2, d: sx }; }
     else { sx = first(open, function (t) { return t.s || t.e; }); inst.stat = { st: '未開始', txt: '未開始' + (sx ? ' ' + md_(sx) : ''), r: 3, d: sx }; }
-    inst.open = open; out.push(inst);
+    inst.open = open;
+    inst.nS = inst.ch.nodes.filter(function (n) { return n.skip !== 'opt' && n.skip !== 'closed'; }).length;
+    inst.small = !inst.ch.mixed && inst.nS >= 1 && inst.nS <= 2;
+    out.push(inst);
   });
   out.sort(function (a, b) { return (a.stat.r - b.stat.r) || String(a.stat.d || '9').localeCompare(String(b.stat.d || '9')) || nmP_(a.p).localeCompare(nmP_(b.p), 'zh-Hant'); });
   return out;
@@ -967,7 +1038,7 @@ function wkArrows_(inst) {
   for (x = j; x < all.length; x++) {
     if (x > last + 2) { items.push({ k: 'more', t: '+' + (all.length - x), no: all[x].tp.no }); break; }
     var n = all[x];
-    if (K[x] === 'od' || K[x] === 'cur') items.push({ k: K[x], wide: true, t: n.tp.no + ' ' + n.tp.name, sub: n.e ? (K[x] === 'od' ? '逾期 ' : '') + md_(n.e) : (n.pred ? '還沒排' : ''), no: n.tp.no });
+    if (K[x] === 'od' || K[x] === 'cur') items.push({ k: K[x], wide: true, t: n.tp.no + ' ' + n.tp.name, sub: n.e ? (K[x] === 'od' ? '逾期 ' : '') + md_(n.e) : (n.pred || n.plan ? '還沒排' : ''), no: n.tp.no });
     else items.push({ k: K[x], t: String(n.tp.no), no: n.tp.no });
   }
   var cells = '', hasWide = false;
@@ -987,34 +1058,31 @@ function weeklyReport(opt) {
   opt = opt && typeof opt === 'object' && !opt.triggerUid ? opt : {};
   var to = ownerEmail_(); if (!to) return '找不到擁有者';
   var T = readTasks_(); if (!T) return '讀不到任務主表';
-  var today = T.today, end = addD_(today, 6), list = wkProjects_(T, wkFlow_());
-  var html = wkMail_(T, list, !!opt.test);
-  var nOv = list.filter(function (i) { return i.stat.st === '逾期'; }).length;
-  var plain = list.map(function (i) {
-    var c = i.ch.cur != null ? i.ch.nodes[i.ch.cur] : null;
-    return '・' + nmP_(i.p) + '（' + i.stat.txt + '）' + (c ? '　第 ' + c.tp.no + ' 步 ' + c.tp.name + (i.ch.n ? '／共 ' + i.ch.n + ' 步' : '') : '');
-  }).join('\n');
-  MailApp.sendEmail({ to: to, subject: (opt.test ? '（測試）' : '') + '【工作管理系統】週報 ' + md_(today) + '（' + wdOf_(today) + '）手上案子 ' + list.length + ' 件' + (nOv ? '・逾期 ' + nOv : ''),
-    htmlBody: html, body: md_(today) + ' 手上案子：\n' + plain + '\n\n打開工作管理系統：' + CFG.SITE, name: '工作管理系統' });
-  return '已寄出（' + list.length + ' 個專案，信件 ' + Math.round(html.length / 1024) + ' KB）';
+  var list = wkProjects_(T, wkFlow_(T.today));
+  var m = wkMail_(T, list, { test: !!opt.test, arrows: true, fwd: true });
+  MailApp.sendEmail({ to: to, subject: m.subject, htmlBody: m.html, body: m.plain, name: '工作管理系統' });
+  return '已寄出（' + list.length + ' 個專案，信件 ' + Math.round(m.html.length / 1024) + ' KB）';
 }
-function wkMail_(T, list, test) {
-  var esc = mailEsc_, today = T.today, end = addD_(today, 6);
+/* 週報信。o.arrows＝手上案子（步驟箭頭）、o.fwd＝後 7 天預計完成、o.back＝前 7 天做完了什麼；
+   o.sub＝主管訂閱的週報（標題寫「毓萱的工作進度」，信尾是訂閱說明） */
+function wkMail_(T, list, o) {
+  o = o || {};
+  var esc = mailEsc_, today = T.today, end = addD_(today, 6), from = addD_(today, -7), to = addD_(today, -1), me = ownerName_(), sub = o.sub;
   var STC = { '逾期': ['#FFFFFF', '#B43E32'], '進行中': ['#487F80', '#DFEDEC'], '等待中': ['#776395', '#EAE6F2'], '未開始': ['#898985', '#EEEBE5'], '暫停': ['#A56B17', '#F3E8D6'] };
-  var cards = list.map(function (i) {
+  var big = list.filter(function (i) { return !i.small; }), small = list.filter(function (i) { return i.small; });
+  var cards = big.map(function (i) {
     var c = STC[i.stat.st] || STC['未開始'], cur = i.ch.cur != null ? i.ch.nodes[i.ch.cur] : null;
-    var arw = wkArrows_(i), nS = i.ch.nodes.filter(function (n) { return n.skip !== 'opt' && n.skip !== 'closed'; }).length;
-    var sub = [i.cat, nS ? '共 ' + nS + ' 步' : ''].filter(function (x) { return x; }).join('・');
+    var arw = wkArrows_(i), sb = [i.cat, i.nS ? '共 ' + i.nS + ' 步' : ''].filter(function (x) { return x; }).join('・');
     if (!arw) arw = '<a href="' + wkLink_(i, null) + '" style="display:block;margin-top:7px;font-size:12.5px;color:#8C8078;text-decoration:none;">'
       + (i.ch.mixed ? '疑似多輪混在一起，打開系統整理 &rsaquo;' : '沒有流程步驟・' + i.open.length + ' 筆子任務還沒完成 &rsaquo;') + '</a>';
     return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:10px"><tr><td class="wc" bgcolor="' + WK_CARD + '" style="padding:11px 12px 12px">'
       + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
       + '<td valign="top" style="line-height:1.4"><a href="' + wkLink_(i, cur ? cur.tp.no : null) + '" class="wn" style="color:#393130;text-decoration:none">' + esc(nmP_(i.p)) + '</a>'
-      + (sub ? '<span class="ws">&nbsp;&nbsp;' + esc(sub) + '</span>' : '') + '</td>'
+      + (sb ? '<span class="ws">&nbsp;&nbsp;' + esc(sb) + '</span>' : '') + '</td>'
       + '<td valign="top" align="right" style="white-space:nowrap;padding-left:8px"><span class="wb" style="background:' + c[1] + ';color:' + c[0] + '">' + esc(i.stat.txt) + '</span></td>'
       + '</tr></table>' + arw + '</td></tr></table>';
-  }).join('');
-  // 下週預計進度：下週（今天～6 天後）預計完成、還沒做完的子任務
+  }).join('') + wkSmall_(small);
+  // 後 7 天（今天～6 天後）預計完成、還沒做完的子任務
   var nxt = list.map(function (i) {
     var ev = i.open.filter(function (t) { return t.st !== '暫停' && t.e && t.e >= today && t.e <= end; }).sort(function (a, b) { return a.e < b.e ? -1 : 1; });
     return { i: i, ev: ev };
@@ -1023,18 +1091,334 @@ function wkMail_(T, list, test) {
     return '<div style="margin-top:10px;"><a href="' + wkLink_(x.i, x.ev[0].stp || null) + '" style="font-size:14px;font-weight:700;color:#393130;text-decoration:none;">&#9654;&nbsp;' + esc(nmP_(x.i.p)) + '</a>'
       + x.ev.map(function (t) { return '<div style="font-size:13.5px;color:#4A403C;padding-left:14px;line-height:1.65;">' + esc(t.n) + '<span style="color:#2F6363;white-space:nowrap;">（' + md_(t.e) + ' 週' + wdOf_(t.e) + '）</span></div>'; }).join('') + '</div>';
   }).join('');
+  // 前 7 天做完了什麼：完成的子任務＋寫的工作回報
+  var back = o.back ? wkDone_(T, from, to) : [], nDone = 0, nWr = 0;
+  var backH = back.map(function (x) {
+    return '<div style="margin-top:11px;"><a href="' + wkLink_(x, null) + '" style="font-size:14px;font-weight:700;color:#393130;text-decoration:none;">&#9654;&nbsp;' + esc(nmP_(x.p)) + '</a>'
+      + x.items.map(function (it) {
+        if (it.done) { nDone++; return '<div style="font-size:13.5px;color:#3F5E48;padding-left:14px;line-height:1.65;">&#10003;&nbsp;' + esc(it.txt) + '<span style="color:#8C8078;white-space:nowrap;">（' + md_(it.d) + ' 完成）</span></div>'; }
+        nWr++;
+        return '<div style="font-size:13.5px;color:#4A403C;padding-left:14px;line-height:1.65;"><span style="color:#2F6363;white-space:nowrap;">' + md_(it.d) + '</span>&nbsp; ' + esc(it.txt)
+          + (it.sub ? '<span style="color:#A89F94;">　— ' + esc(it.sub) + '</span>' : '') + '</div>';
+      }).join('') + '</div>';
+  }).join('');
   var nOv = list.filter(function (i) { return i.stat.st === '逾期'; }).length, nEv = nxt.reduce(function (a, x) { return a + x.ev.length; }, 0);
   var sec = function (t, note, h) { return '<div style="font-size:13px;font-weight:700;letter-spacing:2px;color:#85372F;margin-top:18px;">' + t + '</div>' + (note ? '<div style="font-size:12px;color:#A89F94;margin-top:3px;">' + note + '</div>' : '') + h; };
-  var body = sec('手上案子', '點專案名稱或箭頭，會打開系統跳到那一步', cards || '<div style="font-size:14px;color:#726963;margin-top:8px;">目前沒有進行中的專案</div>')
-    + '<div style="height:1px;line-height:1px;background:#EFE7DB;margin:24px 0 2px;">&nbsp;</div>'
-    + sec('下週預計進度（' + md_(today) + '～' + md_(end) + '）', '', nxtH || '<div style="font-size:14px;color:#726963;margin-top:8px;">下週沒有預計完成的子任務</div>');
-  return mailFrame_({
+  var empty = function (t) { return '<div style="font-size:14px;color:#726963;margin-top:8px;">' + t + '</div>'; };
+  var parts = [];
+  if (o.back) parts.push(sec('前 7 天做完了什麼（' + md_(from) + '～' + md_(to) + '）', '', backH || empty('這段期間沒有完成的子任務，也沒有新的工作回報')));
+  if (o.arrows) parts.push(sec('手上案子', '點專案名稱或箭頭，會打開系統跳到那一步', cards || empty('目前沒有進行中的專案')));
+  if (o.fwd) parts.push(sec((sub ? '後 7 天預計完成' : '下週預計進度') + '（' + md_(today) + '～' + md_(end) + '）', '', nxtH || empty('這段期間沒有預計完成的子任務')));
+  var body = parts.join('<div style="height:1px;line-height:1px;background:#EFE7DB;margin:24px 0 2px;">&nbsp;</div>');
+  var kick = (o.test ? (sub ? '試寄・' : '測試・') : '') + '週報・' + md_(today) + '（' + wdOf_(today) + '）';
+  var subLine = [o.back ? '前 7 天完成 ' + nDone + ' 筆、回報 ' + nWr + ' 則' : '', o.arrows ? '手上案子 ' + list.length + ' 件' + (nOv ? '（' + nOv + ' 件逾期）' : '') : '', o.fwd ? (sub ? '後 7 天' : '下週') + '預計完成 ' + nEv + ' 筆' : ''].filter(function (x) { return x; }).join('・');
+  var html = mailFrame_({
     css: wkCss_(),
-    pre: '手上案子 ' + list.length + ' 件' + (nOv ? '・逾期 ' + nOv : '') + '・下週預計完成 ' + nEv + ' 筆',
-    head: mailHead_((test ? '測試・' : '') + '週報・' + md_(today) + '（' + wdOf_(today) + '）', '手上案子 ' + list.length + ' 件',
-      (nOv ? '其中 ' + nOv + ' 件有逾期・' : '') + '下週預計完成 ' + nEv + ' 筆子任務', ''),
+    pre: subLine,
+    head: sub ? mailHead_(kick, esc(me) + '的工作進度', subLine, '') : mailHead_(kick, '手上案子 ' + list.length + ' 件', (nOv ? '其中 ' + nOv + ' 件有逾期・' : '') + '下週預計完成 ' + nEv + ' 筆子任務', ''),
     body: body,
     cta: { url: CFG.SITE, text: '打開工作管理系統' },
-    foot: '每週二 13:20 自動寄出，只寄給你。<br>依〈任務主表〉最後儲存的內容整理；沒按「儲存」的改動不會出現在信裡。'
+    foot: sub ? subFoot_(sub) : '每週二 13:20 自動寄出，只寄給你。<br>依〈任務主表〉最後儲存的內容整理；沒按「儲存」的改動不會出現在信裡。'
   });
+  var plain = (o.arrows ? list : []).map(function (i) {
+    var c = i.ch.cur != null ? i.ch.nodes[i.ch.cur] : null;
+    return '・' + nmP_(i.p) + '（' + i.stat.txt + '）' + (c ? '　目前：' + c.tp.no + '. ' + c.tp.name : '');
+  }).join('\n');
+  return {
+    subject: (o.test ? (sub ? '（試寄）' : '（測試）') : '') + '【工作管理系統】週報 ' + md_(today) + '（' + wdOf_(today) + '）'
+      + (sub ? me + '的工作進度' + (o.back ? '・前 7 天完成 ' + nDone + ' 筆' : '') : '手上案子 ' + list.length + ' 件' + (nOv ? '・逾期 ' + nOv : '')),
+    html: html, plain: (sub ? me + '的' : '') + '週報 ' + md_(today) + '\n' + plain + '\n\n打開工作管理系統：' + CFG.SITE
+  };
+}
+/* 流程只有 1～2 步的小專案：不畫卡片，收成一行（逾期標紅，點了一樣打開那個專案） */
+function wkSmall_(small) {
+  if (!small.length) return '';
+  return '<div style="margin-top:12px;font-size:12.5px;color:#8C8078;line-height:1.9;">另外 ' + small.length + ' 個小專案（流程只有 1～2 步）：'
+    + small.map(function (i) {
+      var od = i.stat.st === '逾期', cur = i.ch.cur != null ? i.ch.nodes[i.ch.cur] : null, tx = i.stat.txt.replace(/^(進行中|等待中|未開始) /, '');
+      return '<a href="' + wkLink_(i, cur ? cur.tp.no : null) + '" style="color:' + (od ? '#B43E32;font-weight:700' : '#6D6480') + ';text-decoration:none;">' + mailEsc_(nmP_(i.p)) + '&nbsp;' + mailEsc_(tx) + '</a>';
+    }).join('、') + '</div>';
+}
+/* 工作回報一行一則，開頭是日期（1211、12/11、【12/11】都可以）；沒寫日期的接在上一則後面 */
+function wrLines_(t) {
+  var text = String(t.wr || ''); if (!text.trim()) return [];
+  var base = t.s || t.e || Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd'), out = [], cur = null;
+  var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+  text.replace(/\r/g, '').split('\n').forEach(function (l) {
+    var s = l.trim(); if (!s) return;
+    var m = /^[\(\[【（]?\s*(\d{1,2})[\/／](\d{1,2})\s*[\)\]】）]?\s*/.exec(s) || /^[\(\[【（]?\s*(\d{2})(\d{2})(?![\d萬元人筆年%])\s*[\)\]】）]?\s*/.exec(s);
+    if (m && +m[1] >= 1 && +m[1] <= 12 && +m[2] >= 1 && +m[2] <= 31) {
+      var by = +base.slice(0, 4), best = null, bd = Infinity;
+      [by - 1, by, by + 1].forEach(function (y) {
+        var ds = y + '-' + p2(+m[1]) + '-' + p2(+m[2]), df = Math.abs(new Date(ds + 'T00:00:00Z') - new Date(base + 'T00:00:00Z'));
+        if (new Date(ds + 'T00:00:00Z').getUTCMonth() === +m[1] - 1 && df < bd) { bd = df; best = ds; }
+      });
+      cur = { date: best, text: s.slice(m[0].length) }; out.push(cur);
+    } else if (cur) cur.text += '　' + s;
+  });
+  return out;
+}
+/* 期間內做完了什麼：完成日落在期間內的子任務＋日期落在期間內的工作回報，依專案分組（最近有動靜的在前） */
+function wkDone_(T, from, to) {
+  var g = {}, order = [], clip = function (x) { x = String(x || '').trim(); return x.length > 140 ? x.slice(0, 140) + '…' : x; };
+  T.rows.forEach(function (t) {
+    if (!t.p) return;
+    var items = [];
+    if (t.st === '已完成' && t.fin && t.fin >= from && t.fin <= to) items.push({ d: t.fin, done: true, txt: t.n });
+    wrLines_(t).forEach(function (w) { if (w.date && w.date >= from && w.date <= to && w.text) items.push({ d: w.date, txt: clip(w.text), sub: t.n }); });
+    if (!items.length) return;
+    var k = t.cat + '\u0001' + t.p;
+    if (!g[k]) { g[k] = { cat: t.cat, p: t.p, items: [] }; order.push(k); }
+    Array.prototype.push.apply(g[k].items, items);
+  });
+  var out = order.map(function (k) { return g[k]; });
+  out.forEach(function (x) { x.items.sort(function (a, b) { return a.d < b.d ? -1 : (a.d > b.d ? 1 : (a.done ? 1 : -1)); }); x.last = x.items[x.items.length - 1].d; });
+  return out.sort(function (a, b) { return a.last < b.last ? 1 : (a.last > b.last ? -1 : 0); });
+}
+
+/* ======================= 工作天（週六日固定放假＋〈假日表〉） ======================= */
+var HOL_ = null;
+function holidays_() {
+  if (HOL_) return HOL_;
+  HOL_ = {};
+  var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName('假日表'); if (!sh) return HOL_;
+  var tz = ss.getSpreadsheetTimeZone();
+  sh.getDataRange().getValues().forEach(function (r) {
+    var x = r[0], k = x instanceof Date ? Utilities.formatDate(x, tz, 'yyyy-MM-dd') : (/^\d{4}-\d{2}-\d{2}/.test(String(x)) ? String(x).slice(0, 10) : '');
+    if (k) HOL_[k] = String(r[1] || '假日');
+  });
+  return HOL_;
+}
+function isWorkday_(day) { var w = new Date(day + 'T12:00:00Z').getUTCDay(); return w !== 0 && w !== 6 && !holidays_()[day]; }
+
+/* ======================= 主管訂閱：每日回報／週報 =======================
+   〈訂閱〉每位主管每種最多一列。信只寄給那位主管本人；其他主管看不到誰有訂閱。
+   時間最早 10:30（擁有者早上先更新進度），每 10 分鐘檢查一次，所以會在設定的時間之後 10 分鐘內寄到 */
+var SUB_HDR = ['信箱', '名稱', '類型', '啟用', '星期（1＝週一）', '時間', '前 7 天做完了什麼', '後 7 天預計完成', '專案箭頭', '最後寄出', '退訂碼（勿改）', '建立時間', '更新時間'];
+var SUB_TIMES = (function () { var a = []; for (var h = 10; h <= 18; h++) ['00', '30'].forEach(function (m) { var x = (h < 10 ? '0' : '') + h + ':' + m; if (x >= '10:30' && x <= '18:00') a.push(x); }); return a; })();
+var SUB_DEF = { daily: { time: '11:00' }, weekly: { wd: 2, time: '16:00', back: true, fwd: false, arrows: true } };
+var SUB_KIND = { daily: '每日回報', weekly: '週報' };
+function subSheet_() {
+  var sh = sheet_(CFG.SUB, SUB_HDR);
+  sh.getRange('F:F').setNumberFormat('@'); sh.getRange('J:K').setNumberFormat('@');
+  return sh;
+}
+function installSub_() {
+  ScriptApp.getProjectTriggers().forEach(function (tr) { if (tr.getHandlerFunction() === 'subTick') ScriptApp.deleteTrigger(tr); });
+  ScriptApp.newTrigger('subTick').timeBased().everyMinutes(10).create();
+}
+function subRows_() {
+  var sh = SpreadsheetApp.getActive().getSheetByName(CFG.SUB); if (!sh || sh.getLastRow() < 2) return [];
+  var yes = function (v) { return v === true || /^(是|y|yes|true|1|✓)$/i.test(String(v).trim()); };
+  var hm = function (v) { return v instanceof Date ? Utilities.formatDate(v, 'Asia/Taipei', 'HH:mm') : String(v || '').trim(); };
+  return sh.getRange(2, 1, sh.getLastRow() - 1, SUB_HDR.length).getValues().map(function (r, i) {
+    var kind = String(r[2]).trim() === '每日回報' ? 'daily' : (String(r[2]).trim() === '週報' ? 'weekly' : '');
+    return { row: i + 2, email: String(r[0]).trim().toLowerCase(), name: String(r[1]), kind: kind, on: yes(r[3]), wd: +r[4] || 2, time: hm(r[5]),
+      back: yes(r[6]), fwd: yes(r[7]), arrows: yes(r[8]), last: String(r[9] || ''), code: String(r[10] || '') };
+  }).filter(function (x) { return x.email && x.kind; });
+}
+function subCfg_(kind, c) {
+  var d = SUB_DEF[kind], time = SUB_TIMES.indexOf(String(c.time)) >= 0 ? String(c.time) : d.time;
+  if (kind === 'daily') return { time: time };
+  var wd = Math.round(+c.wd); if (!(wd >= 1 && wd <= 7)) wd = d.wd;
+  var x = { wd: wd, time: time, back: c.back == null ? d.back : !!c.back, fwd: c.fwd == null ? d.fwd : !!c.fwd, arrows: c.arrows == null ? d.arrows : !!c.arrows };
+  if (!x.back && !x.fwd && !x.arrows) x.back = x.arrows = true;      // 至少要有一段內容
+  return x;
+}
+function subDesc_(kind, c) { return kind === 'daily' ? '每個工作天 ' + c.time : '每週' + '一二三四五六日'.charAt(c.wd - 1) + ' ' + c.time; }
+function isoWd_(day) { var w = new Date(day + 'T12:00:00Z').getUTCDay(); return w === 0 ? 7 : w; }
+function subDueOn_(x, day) { return x.kind === 'daily' ? isWorkday_(day) : isoWd_(day) === x.wd; }
+/* 下一封什麼時候寄（yyyy-MM-dd HH:mm） */
+function subNext_(x, now) {
+  var day = Utilities.formatDate(now, 'Asia/Taipei', 'yyyy-MM-dd'), hm = Utilities.formatDate(now, 'Asia/Taipei', 'HH:mm');
+  for (var i = 0; i < 40; i++) {
+    var d = addD_(day, i);
+    if (subDueOn_(x, d) && (i > 0 || x.time > hm)) return d + ' ' + x.time;
+  }
+  return '';
+}
+function subState_(who) {
+  var mine = subRows_().filter(function (x) { return x.email === who.email; }), now = new Date();
+  var pub = function (kind) {
+    var x = mine.filter(function (r) { return r.kind === kind; })[0]; if (!x) return null;
+    var c = subCfg_(kind, x);
+    return { on: x.on, cfg: c, desc: subDesc_(kind, c), next: x.on ? subNext_({ kind: kind, wd: c.wd, time: c.time }, now) : '', last: x.last };
+  };
+  return { email: who.email, owner: ownerName_(), canSub: who.role === '檢視', times: SUB_TIMES, def: SUB_DEF, daily: pub('daily'), weekly: pub('weekly') };
+}
+function subSave_(who, kind, on, c) {
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var sh = subSheet_(), x = subRows_().filter(function (r) { return r.email === who.email && r.kind === kind; })[0], now = new Date();
+    var vals = [who.email, who.name || '', SUB_KIND[kind], on ? '是' : '否', kind === 'weekly' ? c.wd : '', c.time,
+      kind === 'weekly' ? (c.back ? '是' : '否') : '', kind === 'weekly' ? (c.fwd ? '是' : '否') : '', kind === 'weekly' ? (c.arrows ? '是' : '否') : ''];
+    if (x) { sh.getRange(x.row, 1, 1, 9).setValues([vals]); sh.getRange(x.row, 13).setValue(now); }
+    else if (on) {
+      var code = Utilities.getUuid().replace(/-/g, '').slice(0, 24), row = sh.getLastRow() + 1;
+      sh.getRange(row, 1, 1, SUB_HDR.length).setValues([vals.concat(['', code, now, now])]);
+    }
+  } finally { lock.releaseLock(); }
+}
+/* 產生一封訂閱信（預覽、試寄、排程共用） */
+function subMail_(kind, cfg, who, o, T, list) {
+  o = o || {};
+  T = T || readTasks_();
+  var row = subRows_().filter(function (r) { return r.email === who.email && r.kind === kind; })[0];
+  var sub = { kind: kind, desc: subDesc_(kind, cfg), code: row && row.on && !o.preview && !o.test ? row.code : '', preview: !!o.preview };
+  if (kind === 'daily') return digestMail_(T, { sub: sub, test: o.test });
+  list = list || wkProjects_(T, wkFlow_(T.today));
+  return wkMail_(T, list, { sub: sub, test: o.test, back: cfg.back, fwd: cfg.fwd, arrows: cfg.arrows });
+}
+function subUnsubUrl_(code) {
+  if (!code) return '';
+  try { var u = ScriptApp.getService().getUrl(); return u ? u + '?unsub=' + encodeURIComponent(code) : ''; } catch (e) { return ''; }
+}
+function subFoot_(sub) {
+  var u = subUnsubUrl_(sub.code);
+  return '你訂閱了「' + SUB_KIND[sub.kind] + '」：' + mailEsc_(sub.desc) + (sub.kind === 'daily' ? '（週末、國定假日不寄）' : '') + '。這封信只寄給你。<br>'
+    + '<a href="' + CFG.SITE + '#sub" style="color:#85372F;text-decoration:underline;">調整訂閱時間與內容</a>'
+    + (u ? '　｜　<a href="' + mailEsc_(u) + '" style="color:#A89F94;text-decoration:underline;">取消訂閱</a>' : '');
+}
+/* 每 10 分鐘：時間到了、今天還沒寄過的就寄（同一天內補寄；帳號被移出〈帳號〉或不是檢視帳號就不寄） */
+function subTick() {
+  var rows = subRows_().filter(function (x) { return x.on; }); if (!rows.length) return;
+  var lock = LockService.getScriptLock(); if (!lock.tryLock(5000)) return;
+  try {
+    var now = new Date(), today = Utilities.formatDate(now, 'Asia/Taipei', 'yyyy-MM-dd'), hm = Utilities.formatDate(now, 'Asia/Taipei', 'HH:mm');
+    var sh = SpreadsheetApp.getActive().getSheetByName(CFG.SUB), T = null, list = null;
+    rows.forEach(function (x) {
+      if (!subDueOn_(x, today) || x.time > hm) return;
+      if (x.last && x.last >= today + ' ' + x.time) return;
+      var acc = account_(x.email); if (!acc || acc.role !== '檢視') return;
+      try {
+        if (!T) T = readTasks_();
+        if (x.kind === 'weekly' && !list) list = wkProjects_(T, wkFlow_(T.today));
+        var m = subMail_(x.kind, subCfg_(x.kind, x), acc, {}, T, list);
+        MailApp.sendEmail({ to: x.email, subject: m.subject, htmlBody: m.html, body: m.plain, name: '工作管理系統' });
+        sh.getRange(x.row, 10).setValue(Utilities.formatDate(now, 'Asia/Taipei', 'yyyy-MM-dd HH:mm'));
+      } catch (e) { console.error('訂閱信寄送失敗', x.email, x.kind, e); }
+    });
+  } finally { lock.releaseLock(); }
+}
+/* 手動執行：把主管會收到的「每日回報」「週報」（預設內容）各寄一封範例給擁有者看，不會寄給任何主管 */
+function previewSubMail() {
+  var to = ownerEmail_(); if (!to) return;
+  var who = { email: to, role: '檢視', name: '範例主管' }, T = readTasks_();
+  ['daily', 'weekly'].forEach(function (k) {
+    var m = subMail_(k, subCfg_(k, {}), who, { test: true }, T);
+    MailApp.sendEmail({ to: to, subject: '（範例・主管訂閱）' + m.subject.replace(/^（試寄）/, ''), htmlBody: m.html, body: m.plain, name: '工作管理系統' });
+  });
+}
+/* 信尾「取消訂閱」：先開一頁確認，按下按鈕才取消（避免信箱的連結掃描誤觸） */
+function unsubPage_(code) {
+  var x = subRows_().filter(function (r) { return r.code === code; })[0];
+  var F = "font-family:-apple-system,BlinkMacSystemFont,'Noto Sans TC','PingFang TC','Microsoft JhengHei',sans-serif;";
+  var body = !x ? '<p>這個取消訂閱的連結已經失效。可以打開工作管理系統，在「📬 訂閱」裡調整。</p>'
+    : (!x.on ? '<p>「' + SUB_KIND[x.kind] + '」已經是取消的狀態。</p>'
+      : '<p>要取消「' + SUB_KIND[x.kind] + '」（' + mailEsc_(subDesc_(x.kind, subCfg_(x.kind, x))) + '）嗎？</p>'
+        + '<button id="b" style="font:inherit;font-size:16px;padding:11px 26px;border-radius:22px;border:0;background:#9C443A;color:#fff;cursor:pointer;">取消訂閱</button><p id="m" style="color:#726963"></p>'
+        + '<script>document.getElementById("b").onclick=function(){var b=this;b.disabled=true;b.textContent="處理中…";google.script.run.withSuccessHandler(function(r){b.style.display="none";document.getElementById("m").textContent=r;}).withFailureHandler(function(){b.disabled=false;b.textContent="取消訂閱";document.getElementById("m").textContent="沒有成功，請再按一次。";}).unsubscribeByCode(' + JSON.stringify(code) + ');};</script>');
+  return HtmlService.createHtmlOutput('<div style="' + F + 'max-width:420px;margin:12vh auto;padding:28px 24px;text-align:center;color:#393130;background:#FFFDF8;border:1px solid #EADFCF;border-radius:20px;">'
+    + '<div style="font-size:12px;letter-spacing:4px;color:#86372F;">✦ 工作管理系統 ✦</div><h2 style="color:#85372F;font-size:20px;">取消訂閱</h2>' + body
+    + '<p style="font-size:12.5px;color:#A89F94;margin-top:22px;">之後想再收，打開系統按「📬 訂閱」就可以。</p></div>')
+    .setTitle('取消訂閱・工作管理系統').addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+function unsubscribeByCode(code) {
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var x = subRows_().filter(function (r) { return r.code === String(code); })[0]; if (!x) return '這個連結已經失效。';
+    var sh = SpreadsheetApp.getActive().getSheetByName(CFG.SUB);
+    sh.getRange(x.row, 4).setValue('否'); sh.getRange(x.row, 13).setValue(new Date());
+    return '已取消「' + SUB_KIND[x.kind] + '」。之後不會再收到這種信。';
+  } finally { lock.releaseLock(); }
+}
+
+/* ======================= 一次性：業績報表改成「每月一個專案」 =======================
+   手動執行 mergeMonthly() 一次：
+   ①〈週期任務〉加「每月合併」欄，業績報表的規則填「是」（之後排入就會掛進「202612業績報表」這種每月專案）
+   ②〈任務主表〉業績報表的每一期改名成每月專案（以前的月份一起併），沒有流程鍵的補上；原本的名稱備份在〈合併前備份〉
+   ③ 狀態欄公式「前面步驟沒做完 → 等待中」改成只看同一個流程鍵（同一條週期任務），每月專案裡的各步驟互不等待
+   ④ 自我檢查：業績報表以外的列，狀態一列都不能變；變了就把公式改回去 */
+function mergeMonthly() { var r = mergeMonthly_('業績報表'); console.log(r); return r; }
+function mergeMonthly_(CAT) {
+  var ss = SpreadsheetApp.getActive(), tz = ss.getSpreadsheetTimeZone(), log = [];
+  var lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    var st = stageInfo_(); if (st && st.payload) return '暫存區還有未儲存的修改（' + st.at + '），請先在網頁上儲存或捨棄，再執行一次。';
+    // ① 週期任務
+    var rs = ss.getSheetByName('週期任務'), rv = rs.getDataRange().getValues(), rh = -1, rc = {};
+    for (var r = 0; r < Math.min(15, rv.length) && rh < 0; r++) {
+      var nm = rv[r].map(function (x) { return String(x).replace(/\s/g, ''); });
+      if (nm.indexOf('任務名稱') >= 0) { rh = r; nm.forEach(function (n, i) { if (n && rc[n] == null) rc[n] = i; }); }
+    }
+    if (rh < 0 || rc['對應類別'] == null) return '〈週期任務〉找不到表頭（任務名稱、對應類別）';
+    var bc = rc['每月合併'];
+    if (bc == null) { bc = rs.getLastColumn(); rs.getRange(rh + 1, bc + 1).setValue('每月合併').setFontWeight('bold'); }
+    var ruleNames = [];
+    for (r = rh + 1; r < rv.length; r++) {
+      if (String(rv[r][rc['對應類別']]).trim() !== CAT || !String(rv[r][rc['任務名稱']]).trim()) continue;
+      ruleNames.push(String(rv[r][rc['任務名稱']]).trim());
+      if (String(rv[r][bc] || '').trim() !== '是') rs.getRange(r + 1, bc + 1).setValue('是');
+    }
+    log.push('①〈週期任務〉' + ruleNames.length + ' 條' + CAT + '規則標成「每月合併」');
+    // ② 任務主表
+    var sh = ss.getSheetByName('任務主表'), v = sh.getDataRange().getValues(), hr = -1, col = {};
+    for (r = 0; r < Math.min(12, v.length) && hr < 0; r++) {
+      var nn = v[r].map(function (x) { return String(x).replace(/\s/g, ''); });
+      if (nn.indexOf('專案') >= 0 && nn.indexOf('子任務名稱') >= 0) { hr = r; nn.forEach(function (n, i) { if (n && col[n] == null) col[n] = i; }); }
+    }
+    if (hr < 0 || col['流程鍵'] == null || col['狀態'] == null) return '〈任務主表〉找不到表頭（專案、子任務名稱、狀態、流程鍵）';
+    var d = function (x) { return x instanceof Date ? Utilities.formatDate(x, tz, 'yyyy-MM-dd') : (/^\d{4}-\d{2}-\d{2}/.test(String(x || '')) ? String(x).slice(0, 10) : ''); };
+    var cA = col['類別'], cB = col['專案'], cT = col['流程鍵'], cM = col['狀態'], cE = col['子任務名稱'];
+    var before = v.map(function (row) { return row[cM]; });
+    var bak = sheet_(CFG.BAK, ['列號', '類別', '原專案', '原流程鍵', '新專案', '新流程鍵', '時間']), moved = 0, fkAdd = 0, skipped = [], months = {}, bakRows = [];
+    for (r = hr + 1; r < v.length; r++) {
+      if (String(v[r][cA]).trim() !== CAT || !String(v[r][cE]).trim()) continue;
+      var p = String(v[r][cB]).trim(), fk = String(v[r][cT] || '').trim(), f = /^(.*)\|(\d{4}-\d{2}-\d{2})(·\d+)?$/.exec(fk), newFk = '';
+      if (/^\d{6}$/.test(p.slice(0, 6)) && p.slice(6) === CAT) continue;      // 已經是每月專案
+      var base = f ? f[2] : '';
+      if (!f) {
+        var m = /^(?:\d{6})?(.*)（(\d{4}-\d{2}-\d{2})(?:·\d+)?）$/.exec(p);
+        if (m && ruleNames.indexOf(m[1]) >= 0) { base = m[2]; newFk = m[1] + '|' + m[2]; }
+      }
+      if (!base && p === CAT) base = d(v[r][col['開始日']]) || d(v[r][col['預計完成日']]);   // 舊資料的「業績報表」：照開始日的月份歸
+      if (!base) { skipped.push(r + 1); continue; }     // 自己取名、沒有對到規則的業績報表專案：不動
+      var newP = base.slice(0, 4) + base.slice(5, 7) + CAT;
+      if (newP === p && !newFk) continue;
+      bakRows.push([r + 1, CAT, p, fk, newP, newFk || fk, new Date()]);
+      if (newP !== p) { sh.getRange(r + 1, cB + 1).setValue(newP); moved++; }
+      if (newFk) { sh.getRange(r + 1, cT + 1).setValue(newFk); fkAdd++; }
+      months[newP] = 1;
+    }
+    if (bakRows.length) bak.getRange(bak.getLastRow() + 1, 1, bakRows.length, 7).setValues(bakRows);
+    log.push('②〈任務主表〉' + moved + ' 列改成每月專案（' + Object.keys(months).sort().join('、') + '），補流程鍵 ' + fkAdd + ' 列'
+      + (skipped.length ? '；沒有對到規則、沒動的列：' + skipped.join('、') : ''));
+    // ③ 狀態公式
+    var first = hr + 2, nRows = sh.getMaxRows() - hr - 1, mR = sh.getRange(first, cM + 1, nRows, 1), fs = mR.getFormulasR1C1();
+    var tC = 'C' + (cT + 1), old = null, neu = null, changed = 0, runs = [];
+    for (var i = 0; i < fs.length; i++) if (fs[i][0]) { old = fs[i][0]; break; }
+    if (old && old.indexOf('COUNTIFS') >= 0 && old.indexOf(tC + ':') < 0) {
+      var rg = /R(\d+)C1:R(\d+)C1\b/.exec(old), q = old.indexOf('"<100")');
+      if (rg && q > 0) {
+        neu = old.slice(0, q) + '"<100",R' + rg[1] + tC + ':R' + rg[2] + tC + ',IF(R' + 'C' + (cT + 1) + '="","=",R' + 'C' + (cT + 1) + '))' + old.slice(q + 7);
+        var runStart = -1;
+        var flushRun = function (endIdx) { if (runStart < 0) return; runs.push([first + runStart, endIdx - runStart]); sh.getRange(first + runStart, cM + 1, endIdx - runStart, 1).setFormulaR1C1(neu); changed += endIdx - runStart; runStart = -1; };
+        for (i = 0; i < fs.length; i++) { if (fs[i][0] === old) { if (runStart < 0) runStart = i; } else flushRun(i); }
+        flushRun(fs.length);
+      }
+    }
+    log.push(neu ? '③ 狀態公式改成只看同一個流程鍵（' + changed + ' 格）' : '③ 狀態公式不用改（已經改過，或格式不同）');
+    // ④ 自我檢查
+    SpreadsheetApp.flush();
+    var after = sh.getRange(1, cM + 1, v.length, 1).getValues().map(function (x) { return x[0]; }), diffOther = [], diffCat = 0;
+    for (r = hr + 1; r < v.length; r++) {
+      if (String(before[r]) === String(after[r])) continue;
+      if (String(v[r][cA]).trim() === CAT) diffCat++; else diffOther.push(r + 1);
+    }
+    if (diffOther.length && neu) {
+      runs.forEach(function (u) { sh.getRange(u[0], cM + 1, u[1], 1).setFormulaR1C1(old); });
+      log.push('④ ✕ 業績報表以外有 ' + diffOther.length + ' 列狀態變了（' + diffOther.slice(0, 10).join('、') + '），狀態公式已改回原本的');
+    } else log.push('④ 檢查通過：業績報表以外的狀態都沒變；業績報表有 ' + diffCat + ' 列狀態更新（不再互相等待）');
+    return log.join('\n');
+  } finally { lock.releaseLock(); }
 }
