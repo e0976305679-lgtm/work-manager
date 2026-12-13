@@ -11488,4 +11488,76 @@ window.V19SUB={open:open,close:close,isOpen:function(){return !!P;}};
 })();
 </script>
 
+<style id="v20TodayCss">
+/* v20：甘特圖——今天開始、今天到期、還沒完成的單日任務發亮（只有甘特圖，其他畫面不變） */
+@keyframes v20glow{0%,100%{box-shadow:0 0 0 2px #FFF4CC,0 0 6px 3px rgba(255,180,0,.75);}50%{box-shadow:0 0 0 2px #FFF4CC,0 0 16px 8px rgba(255,180,0,.95);}}
+#content .sub-row .bar.v20-today,#v19m .m-gt .gb.v20-today{background:#FFC21A!important;border:1px solid #A86F00!important;z-index:5;animation:v20glow 1.6s ease-in-out infinite;}
+#content .sub-row .bar.v20-today .fill,#v19m .m-gt .gb.v20-today .f{background:rgba(120,70,0,.35)!important;}
+#content .v20-tag{position:absolute;top:50%;transform:translateY(-50%);z-index:5;pointer-events:none;white-space:nowrap;font-size:11px;font-weight:700;line-height:16px;padding:0 6px;border-radius:8px;background:#FFC21A;color:#4A3000;box-shadow:0 0 6px rgba(255,180,0,.8);}
+#content .v20-pdot{position:absolute;top:50%;width:12px;height:12px;margin-top:-6px;border-radius:50%;z-index:5;background:#FFC21A;border:1px solid #A86F00;animation:v20glow 1.6s ease-in-out infinite;cursor:pointer;}
+@media (prefers-reduced-motion:reduce){#content .sub-row .bar.v20-today,#v19m .m-gt .gb.v20-today,#content .v20-pdot{animation:none;box-shadow:0 0 0 2px #FFF4CC,0 0 10px 5px rgba(255,180,0,.9);}}
+</style>
+<script id="v20Today">
+(function(){
+'use strict';
+if(window.__V20T__)return; window.__V20T__=true;
+function p2(n){return (n<10?'0':'')+n;}
+function today(){ try{ if(window.CAL&&typeof CAL.today==='function')return CAL.today(); }catch(e){} var d=new Date(); return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate()); }
+function ymd(v){ return v?String(v).slice(0,10).replace(/\//g,'-'):''; }
+/* 今天開始、今天到期、還沒完成 */
+function isTodayOnly(t,T){ return !!t&&!t.nd&&t.st!=='已完成'&&ymd(t.s)===T&&ymd(t.e)===T; }
+function taskOfBar(b){
+  if(b.__task)return b.__task;
+  var raw=b.getAttribute('data-tip'); if(!raw)return null;
+  try{ var d=JSON.parse(raw); return d.nd?null:d; }catch(e){ return null; }
+}
+/* ---------- 電腦版甘特圖 ---------- */
+function paintDesk(){
+  var c=document.getElementById('content'); if(!c)return;
+  var T=today();
+  Array.prototype.forEach.call(c.querySelectorAll('.v20-tag,.v20-pdot'),function(x){x.parentNode.removeChild(x);});
+  Array.prototype.forEach.call(c.querySelectorAll('.bar.v20-today'),function(b){b.classList.remove('v20-today');});
+  var tdX=(typeof LAYOUT!=='undefined'&&LAYOUT)?LAYOUT.tdX:null, ppd=(typeof PPD!=='undefined')?PPD:16;
+  Array.prototype.forEach.call(c.querySelectorAll('.subwrap'),function(w){
+    var n=0;
+    Array.prototype.forEach.call(w.querySelectorAll('.sub-row .bar'),function(b){
+      if(b.classList.contains('nd')||!isTodayOnly(taskOfBar(b),T))return;
+      b.classList.add('v20-today'); n++;
+      var cell=b.parentNode, tag=document.createElement('span');
+      tag.className='v20-tag'; tag.textContent='今天到期';
+      tag.style.left=((parseFloat(b.style.left)||0)+(parseFloat(b.style.width)||ppd)+8)+'px';
+      cell.appendChild(tag);
+    });
+    if(!n||tdX==null)return;
+    var row=c.querySelector('.row.proj[data-pi="'+w.getAttribute('data-for')+'"] .cell'); if(!row)return;
+    var dot=document.createElement('span'); dot.className='v20-pdot';
+    dot.style.left=(tdX+ppd/2-6)+'px';
+    dot.title='今天有 '+n+' 件單日任務要完成（點專案展開）';
+    row.appendChild(dot);
+  });
+}
+var _draw=window.draw;
+if(typeof _draw==='function'){
+  window.draw=function(){ var r=_draw.apply(this,arguments); try{paintDesk();}catch(e){console.error(e);} return r; };
+  try{ draw=window.draw; }catch(e){}
+}
+/* ---------- 手機版甘特圖 ---------- */
+function paintMobile(){
+  var bars=document.querySelectorAll('#v19m .m-gt .gb[data-ti]'); if(!bars.length)return;
+  var all=(typeof FULL!=='undefined'&&FULL&&FULL.t)||[], T=today();
+  Array.prototype.forEach.call(bars,function(b){
+    var on=isTodayOnly(all[+b.getAttribute('data-ti')],T);
+    if(b.classList.contains('v20-today')!==on)b.classList.toggle('v20-today',on);
+  });
+}
+var raf=0;
+function later(){ if(!raf)raf=requestAnimationFrame(function(){ raf=0; try{paintMobile();}catch(e){} }); }
+new MutationObserver(later).observe(document.documentElement,{childList:true,subtree:true});
+/* 網頁開著過了午夜：換日後重新標一次 */
+var lastT=today();
+setInterval(function(){ var T=today(); if(T===lastT)return; lastT=T; try{paintDesk();paintMobile();}catch(e){} },60000);
+window.V20today={paint:function(){paintDesk();paintMobile();},isTodayOnly:isTodayOnly};
+})();
+</script>
+
 </body></html>
