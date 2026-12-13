@@ -54,7 +54,8 @@ function setup() {
   installDigest_();   // 每個工作天早上 8 點寄「今日待辦＋已逾期」給擁有者（也讓「排程」權限在授權時一起給）
   installWeekly_();   // 每週二 13:20 寄週報信給擁有者
   subSheet_();        // 主管訂閱（每日回報／週報）
-  installSub_();      // 每 10 分鐘看一次有沒有該寄的訂閱信
+  installSub_();      // 每 10 分鐘看一次有沒有該寄的訂閱信（也順便檢查每日信、週報有沒有如期寄出）
+  alertTo_();         // 記住出錯通知要寄給誰（〈帳號〉頁讀不到時也寄得出去）
   return '設定完成';
 }
 function sheet_(name, header) {
@@ -546,11 +547,19 @@ function addD_(s, n) { var t = new Date(s + 'T12:00:00Z'); t.setUTCDate(t.getUTC
    只在工作天寄：週六日和〈假日表〉的日子不寄。test＝不管哪一天，立刻寄一封標「測試」的 */
 function dailyDigest(test) {
   test = test === true;
-  var to = ownerEmail_(); if (!to) return;
-  var T = readTasks_(); if (!T) return;
-  if (!test && !isWorkday_(T.today)) return;
+  if (test) return dailyDigest_(true);                       // 手動測試：出錯就直接顯示在編輯器
+  try { if (dailyDigest_(false) === '已寄出') okMark_('daily'); }
+  catch (e) { failAlert_('daily', e); }                     // 排程：出錯寄通知給擁有者（第 8 批）
+}
+function dailyDigest_(test) {
+  var today = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
+  if (!test && !isWorkday_(today)) return '今天不是工作天';
+  var to = ownerEmail_(); if (!to) throw new Error('〈帳號〉頁找不到角色是「編輯」的信箱，不知道要寄給誰');
+  var T = readTasks_(); if (!T) throw new Error(READ_FAIL_);
   var m = digestMail_(T, { test: test });
+  if (!m || !m.subject || !m.html) throw new Error('產生出來的信件內容是空的');
   MailApp.sendEmail({ to: to, subject: m.subject, htmlBody: m.html, body: m.plain, name: '工作管理系統' });
+  return '已寄出';
 }
 /* 今日待辦信。o.sub＝主管訂閱的每日回報（{kind,desc,code}）：同一份內容，標題寫「毓萱的今日待辦」，信尾是訂閱說明 */
 function digestMail_(T, o) {
@@ -837,6 +846,9 @@ function installWeekly_() {
   ScriptApp.newTrigger('weeklyArm').timeBased().onWeekDay(ScriptApp.WeekDay.TUESDAY).atHour(12).nearMinute(0).inTimezone('Asia/Taipei').create();
 }
 function weeklyArm() {
+  try { weeklyArm_(); } catch (e) { failAlert_('weekly', e); }
+}
+function weeklyArm_() {
   ScriptApp.getProjectTriggers().forEach(function (tr) { if (tr.getHandlerFunction() === 'weeklyReport') ScriptApp.deleteTrigger(tr); });
   var day = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
   var at = Utilities.parseDate(day + ' 13:20:00', 'Asia/Taipei', 'yyyy-MM-dd HH:mm:ss');
@@ -1056,10 +1068,16 @@ function wkArrows_(inst) {
 }
 function weeklyReport(opt) {
   opt = opt && typeof opt === 'object' && !opt.triggerUid ? opt : {};
-  var to = ownerEmail_(); if (!to) return '找不到擁有者';
-  var T = readTasks_(); if (!T) return '讀不到任務主表';
+  if (opt.test) return weeklyReport_(opt);                   // 手動測試：出錯就直接顯示在編輯器
+  try { var r = weeklyReport_(opt); okMark_('weekly'); return r; }
+  catch (e) { failAlert_('weekly', e); return '沒有寄出：' + errMsg_(e); }   // 排程：出錯寄通知給擁有者（第 8 批）
+}
+function weeklyReport_(opt) {
+  var to = ownerEmail_(); if (!to) throw new Error('〈帳號〉頁找不到角色是「編輯」的信箱，不知道要寄給誰');
+  var T = readTasks_(); if (!T) throw new Error(READ_FAIL_);
   var list = wkProjects_(T, wkFlow_(T.today));
   var m = wkMail_(T, list, { test: !!opt.test, arrows: true, fwd: true });
+  if (!m || !m.subject || !m.html) throw new Error('產生出來的信件內容是空的');
   MailApp.sendEmail({ to: to, subject: m.subject, htmlBody: m.html, body: m.plain, name: '工作管理系統' });
   return '已寄出（' + list.length + ' 個專案，信件 ' + Math.round(m.html.length / 1024) + ' KB）';
 }
@@ -1282,6 +1300,7 @@ function subFoot_(sub) {
 }
 /* 每 10 分鐘：時間到了、今天還沒寄過的就寄（同一天內補寄；帳號被移出〈帳號〉或不是檢視帳號就不寄） */
 function subTick() {
+  watchdog_();      // 第 8 批：順便看今天的每日信、週報有沒有如期寄出
   var rows = subRows_().filter(function (x) { return x.on; }); if (!rows.length) return;
   var lock = LockService.getScriptLock(); if (!lock.tryLock(5000)) return;
   try {
@@ -1293,11 +1312,16 @@ function subTick() {
       var acc = account_(x.email); if (!acc || acc.role !== '檢視') return;
       try {
         if (!T) T = readTasks_();
+        if (!T) throw new Error(READ_FAIL_);
         if (x.kind === 'weekly' && !list) list = wkProjects_(T, wkFlow_(T.today));
         var m = subMail_(x.kind, subCfg_(x.kind, x), acc, {}, T, list);
+        if (!m || !m.subject || !m.html) throw new Error('產生出來的信件內容是空的');
         MailApp.sendEmail({ to: x.email, subject: m.subject, htmlBody: m.html, body: m.plain, name: '工作管理系統' });
         sh.getRange(x.row, 10).setValue(Utilities.formatDate(now, 'Asia/Taipei', 'yyyy-MM-dd HH:mm'));
-      } catch (e) { console.error('訂閱信寄送失敗', x.email, x.kind, e); }
+      } catch (e) {
+        console.error('訂閱信寄送失敗', x.email, x.kind, e);
+        failAlert_('sub_' + x.kind + '_' + x.email, e, { who: x.name ? x.name + '（' + x.email + '）' : x.email, kind: x.kind });
+      }
     });
   } finally { lock.releaseLock(); }
 }
@@ -1422,4 +1446,98 @@ function mergeMonthly_(CAT) {
     } else log.push('④ 檢查通過：業績報表以外的狀態都沒變；業績報表有 ' + diffCat + ' 列狀態更新（不再互相等待）');
     return log.join('\n');
   } finally { lock.releaseLock(); }
+}
+
+/* ======================= 第 8 批：每日信、週報、主管訂閱信沒寄出時，寄錯誤通知給擁有者 =======================
+   ・排程跑的時候出錯（讀不到〈任務主表〉、〈帳號〉找不到擁有者、信件內容是空的、寄信失敗、其他例外）→ 馬上寄一封通知
+   ・排程根本沒跑（觸發條件不見、Google 那邊出狀況）→ 每 10 分鐘的 subTick 會檢查：
+     工作天 9:30 還沒有每日信的寄出紀錄、週二 14:30 還沒有週報的寄出紀錄，就寄通知
+   ・同一件事一天最多通知一次（訂閱信每 10 分鐘會重試，不會灌爆信箱）
+   ・通知只寄給擁有者自己：〈帳號〉頁第一個「編輯」的信箱；〈帳號〉頁讀不到時，用上次記住的那個 */
+var READ_FAIL_ = '讀不到〈任務主表〉（找不到這一頁，或前 12 列裡找不到「專案」和「子任務名稱」這兩欄）';
+var ALERT_NAME_ = { daily: '每天早上 8 點的今日待辦信', weekly: '週二 13:20 的週報信', sub_daily: '主管訂閱的每日回報', sub_weekly: '主管訂閱的週報', test: '測試用的通知' };
+function errMsg_(e) { return String(e && e.message ? e.message : e || '沒有錯誤訊息'); }
+function alertTo_() {
+  var p = PropertiesService.getScriptProperties(), to = '';
+  try { to = ownerEmail_(); } catch (e) {}
+  if (to) { if (p.getProperty('alertTo') !== to) p.setProperty('alertTo', to); return to; }
+  return p.getProperty('alertTo') || '';
+}
+/* 寄出成功：記下日期，給 watchdog_ 對照 */
+function okMark_(job) {
+  var p = PropertiesService.getScriptProperties();
+  p.setProperty('ok_' + job, Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd'));
+  try { alertTo_(); } catch (e) {}
+}
+/* 每 10 分鐘（subTick）：該寄的日子、過了時間還沒有寄出紀錄 → 通知 */
+function watchdog_() {
+  try {
+    var p = PropertiesService.getScriptProperties(), now = new Date();
+    var day = Utilities.formatDate(now, 'Asia/Taipei', 'yyyy-MM-dd'), hm = Utilities.formatDate(now, 'Asia/Taipei', 'HH:mm');
+    var chk = function (job, due, late, what) {
+      var last = p.getProperty('ok_' + job);
+      if (!last) { p.setProperty('ok_' + job, day); return; }   // 剛裝好這段程式：從今天開始算，不補報以前的
+      if (!due || hm < late || last >= day) return;
+      failAlert_(job, new Error('到 ' + late + ' 還沒有' + what + '的寄出紀錄。可能是排程沒有跑（觸發條件被刪掉，或 Google 那邊暫時出問題），也可能是寄的時候出錯了。'), { late: true });
+    };
+    chk('daily', isWorkday_(day), '09:30', '今天每日待辦信');
+    chk('weekly', isoWd_(day) === 2, '14:30', '這週週報信');
+  } catch (e) { console.error('watchdog_', e); }
+}
+/* 寄錯誤通知。key：daily／weekly／sub_daily_信箱／sub_weekly_信箱／test。o.who＝沒收到信的主管，o.force＝不管今天寄過沒 */
+function failAlert_(key, err, o) {
+  o = o || {};
+  var msg = errMsg_(err);
+  console.error('寄送失敗', key, msg);
+  try {
+    var p = PropertiesService.getScriptProperties(), now = new Date();
+    var day = Utilities.formatDate(now, 'Asia/Taipei', 'yyyy-MM-dd'), at = Utilities.formatDate(now, 'Asia/Taipei', 'M/d HH:mm');
+    var job = /^sub_/.test(key) ? 'sub_' + (o.kind || key.split('_')[1]) : key;
+    var pk = 'alert_' + (job === key ? key : job + '_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, key)).slice(0, 12));
+    if (!o.force && p.getProperty(pk) === day) return false;      // 同一件事今天已經通知過
+    var to = alertTo_(); if (!to) { console.error('寄送失敗通知：找不到要通知的信箱'); return false; }
+    if (MailApp.getRemainingDailyQuota() < 1) { console.error('寄送失敗通知：今天的寄信額度用完了'); return false; }
+    var name = ALERT_NAME_[job] || key, esc = mailEsc_;
+    var hint = [];
+    if (/任務主表/.test(msg)) hint.push('看看試算表裡〈任務主表〉這一頁還在、名字沒被改，表頭的「專案」「子任務名稱」欄也還在。');
+    if (/帳號/.test(msg)) hint.push('看看〈帳號〉頁還在，第一個角色是「編輯」的那一列有填信箱。');
+    if (/too many times|quota|額度|Service invoked/i.test(msg)) hint.push('今天的寄信額度可能用完了，明天會自動恢復。');
+    if (/authoriz|授權|permission|權限/i.test(msg)) hint.push('可能需要重新授權：打開 Apps Script，手動執行一次 setup，照畫面按允許。');
+    if (o.late) hint.push('打開 Apps Script 左邊的「觸發條件」，確認 dailyDigest、weeklyArm、subTick 都還在。');
+    if (/^sub_/.test(key)) hint.push('問題排除後不用做什麼：訂閱信今天會每 10 分鐘自動再試一次，寄出後就停。');
+    else if (job === 'daily') hint.push('想補寄今天的信，可以在 Apps Script 執行 testDigest（標題會多「測試」兩字）。');
+    else if (job === 'weekly') hint.push('想補寄這週的週報，可以在 Apps Script 執行 testWeekly（標題會多「測試」兩字）。');
+    var log = 'https://script.google.com/home/projects/' + ScriptApp.getScriptId() + '/executions';
+    var row = function (k, v) { return '<tr><td valign="top" style="padding:6px 10px 6px 0;font-size:13px;color:#8C8078;white-space:nowrap;">' + k + '</td><td style="padding:6px 0;font-size:14px;color:#393130;line-height:1.6;word-break:break-all;">' + v + '</td></tr>'; };
+    var body = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:12px;">'
+      + row('哪一封', esc(name)) + (o.who ? row('沒收到的人', esc(o.who)) : '') + row('發生時間', esc(at)) + row('錯誤訊息', '<span style="color:#B43E32;">' + esc(msg) + '</span>')
+      + '</table>'
+      + (hint.length ? '<div style="margin-top:14px;font-size:13.5px;color:#4A403C;line-height:1.75;">' + hint.map(function (h) { return '・' + esc(h); }).join('<br>') + '</div>' : '');
+    var html = mailFrame_({
+      pre: name + '沒有寄出：' + msg,
+      head: mailHead_('寄送失敗通知', esc(name) + '沒有寄出', o.who ? '收件人：' + esc(o.who) : '', '!'),
+      body: body,
+      cta: { url: log, text: '看 Apps Script 執行紀錄' },
+      foot: '這封信只寄給你。同一件事一天只通知一次。'
+    });
+    var plain = name + '沒有寄出' + (o.who ? '（收件人：' + o.who + '）' : '') + '\n時間：' + at + '\n錯誤訊息：' + msg + (hint.length ? '\n\n' + hint.join('\n') : '') + '\n\n執行紀錄：' + log;
+    MailApp.sendEmail({ to: to, subject: '【工作管理系統】⚠ ' + name + '沒有寄出（' + at + '）', htmlBody: html, body: plain, name: '工作管理系統' });
+    p.setProperty(pk, day);
+    return true;
+  } catch (e2) { console.error('寄送失敗通知也寄不出去', e2); return false; }
+}
+/* 手動執行：故意出錯一次，寄一封測試用的錯誤通知給自己，看通知信長怎樣 */
+function testFailAlert() {
+  var ok = failAlert_('test', new Error('這是測試：故意讓它出錯，看看通知信長怎樣。系統其他地方都沒有問題。'), { force: true });
+  return ok ? '已寄出測試通知到 ' + alertTo_() : '沒寄出，請看下方執行記錄的錯誤訊息';
+}
+/* 手動執行：把每日信的流程走一遍，但假裝〈任務主表〉讀不到，確認排程出錯時真的會寄通知（不會寄每日信） */
+function testDailyFail() {
+  var keep = readTasks_;
+  readTasks_ = function () { return null; };
+  try { dailyDigestForce_(); } finally { readTasks_ = keep; }
+  return '已模擬一次失敗，去 Gmail 看有沒有收到「每日待辦信沒有寄出」的通知';
+}
+function dailyDigestForce_() {
+  try { dailyDigest_(true); } catch (e) { failAlert_('daily', e, { force: true }); }
 }
