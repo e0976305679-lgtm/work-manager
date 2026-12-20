@@ -11966,7 +11966,7 @@ W.save=function(kind,key,before,after,opt){
   opt=opt||{};
   var req={kind:kind,key:key,before:before||{},after:after||{},by:opt.by||S.owner,isNew:!!opt.isNew,del:!!opt.del};
   return W.api('lib',req).then(function(r){
-    if(r&&r.ok){ W.afterSave(kind,r,opt); return r; }
+    if(r&&r.ok){ if(r.deleted&&!r.key)r.key=key; W.afterSave(kind,r,opt); return r; }
     if(r&&r.err==='conflict'){
       var fs=Object.keys(after||{}).filter(function(f){return f!=='檔案資訊'&&f!=='圖片';});
       if(!fs.length)fs=r.fields||[];
@@ -12429,7 +12429,7 @@ W.AMST=['待審核','已修正','已核准','不保留','範本'];
 W.openAmDlg=function(o,opt){
   opt=opt||{};
   var isNew=!o, cur=o||{'專案':opt.proj||'','子任務名稱':opt.name||'','執行日期':W.today(),'審核狀態':'待審核'};
-  var all=(window.FULL&&FULL.t)||[], projs=[]; all.forEach(function(x){if(x.p&&projs.indexOf(x.p)<0)projs.push(x.p);});
+  var all=(typeof FULL!=='undefined'&&FULL&&FULL.t)||[], projs=[]; all.forEach(function(x){if(x.p&&projs.indexOf(x.p)<0)projs.push(x.p);});
   var f=function(k,lb,hint,rows,attr){var v=esc(cur[k]||'');return '<label class="v21-fld">'+lb+(hint?' <span class="h">'+hint+'</span>':'')+(rows?'<textarea data-k="'+esc(k)+'" rows="'+rows+'">'+v+'</textarea>':'<input data-k="'+esc(k)+'" value="'+v+'"'+(attr||'')+'>')+'</label>';};
   var agents=W.agents.slice(); if(cur['執行 Agent']&&agents.indexOf(cur['執行 Agent'])<0)agents.unshift(cur['執行 Agent']);
   var sts=W.AMST.slice(); if(cur['審核狀態']&&sts.indexOf(cur['審核狀態'])<0)sts.unshift(cur['審核狀態']);
