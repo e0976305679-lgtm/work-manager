@@ -1555,7 +1555,7 @@ function dailyDigestForce_() {
   try { dailyDigest_(true); } catch (e) { failAlert_('daily', e, { force: true }); }
 }
 
-/* ======================= 第 9 批：資料庫（SOP／範本／Skill／商品更新） =======================
+/* ======================= 第 9 批：資料庫（SOP／範本／Skill／商品更新／Agent Memory） =======================
    - SOP 存在〈循環步驟表〉五欄：網址・路徑（原 SOP 欄）、步驟、提示詞／指令、交棒、參考
    - 範本〈範本庫〉、技能〈Skill庫〉、商品更新〈商品更新〉，每次修改記在〈修改紀錄〉
    - 按儲存就立刻寫入那一筆（lib）；寫之前比對打開時的內容，有人改過就整筆不寫，回傳雲端現在的版本
@@ -1564,13 +1564,14 @@ function dailyDigestForce_() {
    - 帳密存在指令碼屬性（保密區），不進試算表；要輸入 PIN 才讀得到（cred）
    ============================================================================== */
 var L9 = {
-  STEPS: '循環步驟表', TPL: '範本庫', SKILL: 'Skill庫', LOG: '修改紀錄', PU: '商品更新',
+  STEPS: '循環步驟表', TPL: '範本庫', SKILL: 'Skill庫', LOG: '修改紀錄', PU: '商品更新', AM: 'Agent Memory',
   SOP: ['網址・路徑', '步驟', '提示詞／指令', '交棒', '參考'],
   TPL_ADD: ['用途說明', '雲端檔案', '檔案資訊', '圖片', '修改者'],
   SKILL_HDR: ['Skill ID', '名稱', '平台', '用途說明', '叫用提示詞', '哪裡找', '掛載步驟', '輸入', '產出', '雲端檔案', '檔案資訊', '雲端備份日期', 'AI 帳號更新日期', '狀態', '備註', '修改者', '最後更新'],
   LOG_HDR: ['紀錄ID', '時間', '修改者', '類型', '對象', '名稱', '欄位', '改前', '改後', '狀態', '處理時間', '處理者'],
   PU_HDR: ['更新ID', '生效日', '收到日', '主題', '重點', '雲端資料夾', '資料夾資訊', '條文', '網頁', '社群貼文', '廣告', '相關專案', '備註', '修改者', '最後更新'],
-  KIND: { sop: 'SOP', tpl: '範本', skill: 'Skill', pu: '商品更新' },
+  AM_HDR: ['紀錄ID', '子任務名稱', 'Task ID', '執行日期', '執行 Agent', 'SOP / Skill 版本', '審核狀態', 'MD 檔名', '雲端檔案（預覽連結）', '備註', '修改者', '最後更新', '專案'],
+  KIND: { sop: 'SOP', tpl: '範本', skill: 'Skill', pu: '商品更新', am: 'Agent Memory' },
   ROOT: '工作管理系統', MAXFILE: 25 * 1024 * 1024
 };
 function k9_(s) { return String(s == null ? '' : s).replace(/\s/g, ''); }
@@ -1611,6 +1612,7 @@ function libSheets9_() {
   sheet9_(L9.SKILL, L9.SKILL_HDR);
   sheet9_(L9.LOG, L9.LOG_HDR);
   sheet9_(L9.PU, L9.PU_HDR);
+  sheet9_(L9.AM, L9.AM_HDR);   /* Agent Memory：網頁可新增／修改，用「專案＋子任務名稱」掛到子任務 */
   var st = tbl9_(L9.STEPS); if (st) ensureCols9_(st, L9.SOP.slice(1));
   var tp = tbl9_(L9.TPL); if (tp) ensureCols9_(tp, L9.TPL_ADD);
 }
@@ -1623,7 +1625,9 @@ var L9_DEF = {
   skill: { sheet: L9.SKILL, id: 'Skill ID', prefix: 'S', name: function (o) { return o['名稱']; },
     fields: ['名稱', '平台', '用途說明', '叫用提示詞', '哪裡找', '掛載步驟', '輸入', '產出', '雲端檔案', '檔案資訊', '雲端備份日期', 'AI 帳號更新日期', '狀態', '備註'] },
   pu: { sheet: L9.PU, id: '更新ID', prefix: 'U', name: function (o) { return o['主題']; },
-    fields: ['生效日', '收到日', '主題', '重點', '雲端資料夾', '資料夾資訊', '條文', '網頁', '社群貼文', '廣告', '相關專案', '備註'] }
+    fields: ['生效日', '收到日', '主題', '重點', '雲端資料夾', '資料夾資訊', '條文', '網頁', '社群貼文', '廣告', '相關專案', '備註'] },
+  am: { sheet: L9.AM, id: '紀錄ID', prefix: 'M', name: function (o) { return o['子任務名稱']; },
+    fields: ['專案', '子任務名稱', 'Task ID', '執行日期', '執行 Agent', 'SOP / Skill 版本', '審核狀態', 'MD 檔名', '雲端檔案（預覽連結）', '備註'] }
 };
 function numTxt9_(x) { var n = parseFloat(x); return isNaN(n) ? String(x || '').trim() : String(n); }
 function rowObj9_(T, r) {

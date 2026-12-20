@@ -11958,7 +11958,7 @@ W.compare=function(o){
 };
 
 /* ---------------- 儲存一筆（衝突時左右對照） ---------------- */
-W.KIND={sop:'SOP',tpl:'範本',skill:'Skill',pu:'商品更新'};
+W.KIND={sop:'SOP',tpl:'範本',skill:'Skill',pu:'商品更新',am:'Agent Memory'};
 W.htmlText=function(h){ if(!/</.test(String(h||'')))return String(h||''); var d=document.createElement('div');d.style.cssText='position:fixed;left:-9999px;top:0;white-space:normal';d.innerHTML=String(h).replace(/<img[^>]*>/gi,'［圖片］');document.body.appendChild(d);var s=d.innerText;d.remove();return s.replace(/\n{3,}/g,'\n\n').trim(); };
 function showVal(f,v){ if(f==='內容')return W.htmlText(v); if(f==='檔案資訊'||f==='資料夾資訊'){var o=js(v,null);return o?o.name||'':'';} if(f==='圖片'){var a=js(v,[]);return a&&a.length?a.length+' 張圖片':'';} return String(v||''); }
 W.showVal=showVal;
@@ -12004,6 +12004,9 @@ W.afterSave=function(kind,r,opt){
   }else if(kind==='pu'){
     var j=S.pus.map(function(x){return x['更新ID'];}).indexOf(r.key);
     if(r.deleted){if(j>=0)S.pus.splice(j,1);} else if(j>=0)S.pus[j]=row; else S.pus.push(row);
+  }else if(kind==='am'){
+    var q=S.ams.map(function(x){return x['紀錄ID'];}).indexOf(r.key);
+    if(r.deleted){if(q>=0)S.ams.splice(q,1);} else if(q>=0)S.ams[q]=row; else S.ams.push(row);
   }
   if(r.pend||(r.log&&r.log.length))W.refreshState();
   W.emit('saved');
@@ -12324,7 +12327,7 @@ W.rtfImages=function(rtf){
 
 </script>
 <script id="v21Work">
-/* v21（第 9 批）：子任務視窗的【SOP】【範本】【Skill】三頁籤＋「✎ 更新」 */
+/* v21（第 9 批）：子任務視窗的【SOP】【範本】【Skill】【Agent Memory】頁籤＋「✎ 更新」 */
 (function(){
 'use strict';
 var W=window.WM9; if(!W||W.__work)return; W.__work=true;
@@ -12354,6 +12357,33 @@ W.syncState=function(o){
   return {k:'ok',t:'已同步（'+W.md(c)+'）'};
 };
 
+/* Agent Memory 掛在子任務：用「專案＋子任務名稱」對；紀錄沒填專案時只比子任務名稱 */
+W.amNorm=function(s){return String(s==null?'':s).replace(/\s+/g,' ').trim();};
+W.amFor=function(proj,name){
+  proj=W.amNorm(proj); name=W.amNorm(name); if(!name)return [];
+  return (S.ams||[]).filter(function(o){
+    if(o['審核狀態']==='範本'||W.amNorm(o['子任務名稱'])!==name)return false;
+    var p=W.amNorm(o['專案']); return !p||!proj||p===proj;
+  }).sort(function(x,y){return String(y['執行日期']||'').localeCompare(String(x['執行日期']||''))||String(y['紀錄ID']).localeCompare(String(x['紀錄ID']));});
+};
+W.amUrl=function(u){u=String(u||'').trim();return /^https:\/\/(drive|docs)\.google\.com\//.test(u)?u:'';};
+W.amCard=function(o){
+  var id=o['紀錄ID'], url=W.amUrl(o['雲端檔案（預覽連結）']), st=o['審核狀態']||'';
+  return '<div class="v21-skc" data-amc="'+esc(id)+'">'+W.pendBanner('am',id,o['子任務名稱'])
+    +'<div class="hd"><span class="nm">'+esc(id)+'　'+esc(o['執行日期']?W.mdFull(o['執行日期']):'日期待補')+'</span>'+(o['執行 Agent']?'<span class="v21-st">'+esc(o['執行 Agent'])+'</span>':'')+(st?'<span class="'+(st==='待審核'?'v21-sync':'v21-st')+'">'+esc(st)+'</span>':'')+'</div>'
+    +(o['SOP / Skill 版本']?'<div class="use" style="font-size:12px">SOP / Skill 版本：'+esc(o['SOP / Skill 版本'])+'</div>':'')
+    +(o['備註']?'<div class="use" style="font-size:12px">'+W.richText(o['備註'])+'</div>':'')
+    +'<div class="v21-row" style="gap:6px">'+(url?'<a class="v21-btn" href="'+esc(url)+'" target="_blank" rel="noopener">☁ 預覽 '+esc(o['MD 檔名']||'MD 檔')+'</a>':'<span class="v21-empty" style="font-size:12px">'+(o['MD 檔名']?esc(o['MD 檔名'])+'（還沒有預覽連結）':'還沒有 MD 檔')+'</span>')
+    +'<button type="button" class="v21-btn" data-wamedit="'+esc(id)+'">✎ 更新這個</button></div></div>';
+};
+function amHtml(proj,name,A){
+  var h='<div class="v21-note">每次執行這個子任務的 Agent 工作記憶。MD 全文放雲端「工作管理系統/Agent Memory」，這裡只放索引和預覽連結；用「專案＋子任務名稱」掛到子任務。</div>';
+  if(!W.amNorm(name))return h+'<div class="v21-none">先在左邊填好子任務名稱，才能掛 Agent Memory。</div>';
+  if(!A.length)return h+'<div class="v21-none">🧠 這個子任務還沒有 Agent Memory<button type="button" class="v21-btn" data-wnewam>＋ 新增 Agent Memory 到這個子任務</button><button type="button" class="v21-btn" data-wlib="am">📚 資料庫</button></div>';
+  return h+'<div class="v21-skl">'+A.map(W.amCard).join('')+'</div><div class="v21-row" style="gap:6px;margin-top:8px"><button type="button" class="v21-btn" data-wnewam>＋ 再新增一筆</button></div>';
+}
+function subOf(){var n=document.getElementById('dgN'),p=document.getElementById('dgP');return {name:n?n.value:'',proj:p?p.value:''};}
+
 /* ---------------- 子任務視窗的做事區 ---------------- */
 function catNo(){var c=document.getElementById('dgCat'),s=document.getElementById('dgStp');return {cat:c?c.value:'',no:s?s.value:''};}
 window.__v21ShowSop=function(){
@@ -12366,28 +12396,85 @@ var origRef=window.V18TPLREFRESH;
 window.V18TPLREFRESH=function(){var b=document.getElementById('dgTpl');if(b&&W.editing()&&S.ready)W.renderWork(b);else if(origRef)origRef();};
 W.refreshWork=function(){var b=document.getElementById('dgTpl');if(b&&b.classList.contains('v21-work'))W.renderWork(b);};
 W.on(function(k){ if(k==='saved'||k==='pend'||k==='cred'||k==='pinOff'||k==='data')W.refreshWork(); });
+document.addEventListener('change',function(e){var id=e.target&&e.target.id;if((id==='dgN'||id==='dgP')&&CUR.tab==='am')W.refreshWork();},true);
 
 W.renderWork=function(box){
   var cn=catNo(), cat=cn.cat, no=cn.no, has=!!(cat&&no!=='');
   var T=has?W.tplsFor(cat,no):[], K=has?W.skillsFor(cat,no):[], key=has?W.stepKey(cat,no):'';
   var pS=has&&W.pendFor('sop',key).length, pT=T.some(function(t){return W.pendFor('tpl',t.id).length;}), pK=K.some(function(o){return W.pendFor('skill',o['Skill ID']).length;});
+  var su=subOf(), A=W.amFor(su.proj,su.name), pA=A.some(function(o){return W.pendFor('am',o['紀錄ID']).length;});
   box.className='v21-work';
   var tab=function(k,lb,n,pd){return '<button type="button" role="tab" class="v21-tab'+(CUR.tab===k?' on':'')+'" data-wtab="'+k+'" aria-selected="'+(CUR.tab===k)+'">'+lb+(n!=null?'<span class="n">'+n+'</span>':'')+(pd?'<span class="pd" title="有 agent 改過、待你確認"></span>':'')+'</button>';};
   var body='';
-  if(!has)body='<div class="v21-body"><div class="v21-empty">選好類別和循環步驟，這裡會出現這一步的 SOP、範本和 Skill。</div></div>';
+  if(CUR.tab==='am')body='<div class="v21-body" role="tabpanel">'+amHtml(su.proj,su.name,A)+'</div>';
+  else if(!has)body='<div class="v21-body"><div class="v21-empty">選好類別和循環步驟，這裡會出現這一步的 SOP、範本和 Skill。</div></div>';
   else if(CUR.tab==='sop')body='<div class="v21-body" role="tabpanel">'+sopHtml(cat,no,key)+'</div>';
   else if(CUR.tab==='tpl')body=tplHtml(cat,no,T);
   else body='<div class="v21-body" role="tabpanel">'+skillHtml(cat,no,K)+'</div>';
-  box.innerHTML='<div class="v21-tabs" role="tablist">'+tab('sop','SOP',null,pS)+tab('tpl','範本',T.length,pT)+tab('skill','Skill',K.length,pK)
-    +(has?'<button type="button" class="v21-upd" data-wupd title="在哪個頁籤按，就更新那一類">✎ 更新</button>':'')+'</div>'+body;
+  box.innerHTML='<div class="v21-tabs" role="tablist">'+tab('sop','SOP',null,pS)+tab('tpl','範本',T.length,pT)+tab('skill','Skill',K.length,pK)+tab('am','Agent Memory',A.length,pA)
+    +(has||CUR.tab==='am'?'<button type="button" class="v21-upd" data-wupd title="在哪個頁籤按，就更新那一類">✎ 更新</button>':'')+'</div>'+body;
   W.$$('[data-wtab]',box).forEach(function(b){b.onclick=function(e){e.preventDefault();e.stopPropagation();CUR.tab=b.dataset.wtab;W.renderWork(box);};});
   var u=box.querySelector('[data-wupd]'); if(u)u.onclick=function(e){e.preventDefault();e.stopPropagation();
-    if(CUR.tab==='sop')W.openSopDlg(cat,no);
+    if(CUR.tab==='am'){var a0=A.filter(function(x){return x['紀錄ID']===CUR.am;})[0]||A[0]||null;W.openAmDlg(a0,{proj:su.proj,name:su.name});}
+    else if(CUR.tab==='sop')W.openSopDlg(cat,no);
     else if(CUR.tab==='tpl'){var t=T.filter(function(x){return x.key===CUR.tpl;})[0]||T[0]||null;W.openTplDlg(cat,no,t);}
     else {var o=K.filter(function(x){return x['Skill ID']===CUR.skill;})[0]||K[0]||null;W.openSkillDlg(cat,no,o);}
   };
   bindBody(box,cat,no,key,T,K);
   W.hydrate(box);
+};
+
+/* ---------------- Agent Memory：新增／更新 ---------------- */
+W.AMST=['待審核','已修正','已核准','不保留','範本'];
+W.openAmDlg=function(o,opt){
+  opt=opt||{};
+  var isNew=!o, cur=o||{'專案':opt.proj||'','子任務名稱':opt.name||'','執行日期':W.today(),'審核狀態':'待審核'};
+  var all=(window.FULL&&FULL.t)||[], projs=[]; all.forEach(function(x){if(x.p&&projs.indexOf(x.p)<0)projs.push(x.p);});
+  var f=function(k,lb,hint,rows,attr){var v=esc(cur[k]||'');return '<label class="v21-fld">'+lb+(hint?' <span class="h">'+hint+'</span>':'')+(rows?'<textarea data-k="'+esc(k)+'" rows="'+rows+'">'+v+'</textarea>':'<input data-k="'+esc(k)+'" value="'+v+'"'+(attr||'')+'>')+'</label>';};
+  var agents=W.agents.slice(); if(cur['執行 Agent']&&agents.indexOf(cur['執行 Agent'])<0)agents.unshift(cur['執行 Agent']);
+  var sts=W.AMST.slice(); if(cur['審核狀態']&&sts.indexOf(cur['審核狀態'])<0)sts.unshift(cur['審核狀態']);
+  var sel=function(k,lb,opts){return '<label class="v21-fld">'+lb+'<select data-k="'+esc(k)+'"><option value=""></option>'+opts.map(function(x){return '<option'+(x===(cur[k]||'')?' selected':'')+'>'+esc(x)+'</option>';}).join('')+'</select></label>';};
+  var M=W.modal({cls:'lg',title:isNew?'新增 Agent Memory':'更新 Agent Memory',sub:(cur['紀錄ID']?esc(cur['紀錄ID'])+'・':'')+esc(cur['子任務名稱']||''),sticky:true,
+    body:W.pendBanner('am',cur['紀錄ID'],cur['子任務名稱'])
+      +'<div class="v21-note">MD 全文放雲端「工作管理系統/Agent Memory」資料夾（檔名＝子任務名稱_YYYYMMDD.md），這裡只存索引和預覽連結。用「專案＋子任務名稱」掛到子任務，子任務改名後要回來這裡改。</div>'
+      +'<div class="v21-grid2">'
+      +'<label class="v21-fld">專案 <span class="h">掛到哪個專案</span><input data-k="專案" list="v21aml1" value="'+esc(cur['專案']||'')+'"><datalist id="v21aml1">'+projs.map(function(p){return '<option value="'+esc(p)+'">';}).join('')+'</datalist></label>'
+      +'<label class="v21-fld">子任務名稱 <span class="h">要跟子任務名稱一字不差</span><input data-k="子任務名稱" list="v21aml2" value="'+esc(cur['子任務名稱']||'')+'"><datalist id="v21aml2"></datalist></label>'
+      +f('Task ID','Task ID','（選填）')+'<div class="v21-row" style="gap:12px;align-items:flex-end">'+f('執行日期','執行日期','',0,' type="date"')+sel('審核狀態','審核狀態',sts)+'</div>'
+      +sel('執行 Agent','執行 Agent',agents)+f('SOP / Skill 版本','SOP / Skill 版本','例：S012 v2、範本 T025')
+      +f('MD 檔名','MD 檔名','子任務名稱_YYYYMMDD.md')+f('雲端檔案（預覽連結）','雲端預覽連結','貼雲端硬碟的檔案連結')
+      +'<label class="v21-fld span2" style="grid-column:1/-1">備註<textarea data-k="備註" rows="3">'+esc(cur['備註']||'')+'</textarea></label>'
+      +'</div><div data-msg></div>',
+    foot:(!isNew?'<button type="button" class="v21-btn warn" data-del>刪除這筆</button>':'')+W.byField('am')+'<span class="sp"></span><span class="hint">按儲存就立刻生效</span><button type="button" class="v21-btn" data-n>取消</button><button type="button" class="v21-btn pri" data-y>儲存</button>',
+    beforeClose:function(v){return M.guard?M.guard(v):true;}});
+  var FIELDS=['專案','子任務名稱','Task ID','執行日期','執行 Agent','SOP / Skill 版本','審核狀態','MD 檔名','雲端檔案（預覽連結）','備註'];
+  function vals(){var r={};FIELDS.forEach(function(k){var x=M.$('[data-k="'+k+'"]');r[k]=x?x.value.replace(/\r\n?/g,'\n').replace(/\s+$/,''):'';});return r;}
+  function fillSubs(){var p=W.amNorm(M.$('[data-k="專案"]').value),seen={};
+    M.$('#v21aml2').innerHTML=all.filter(function(x){return !p||W.amNorm(x.p)===p;}).map(function(x){var n=x.nf||x.n||'';if(!n||seen[n])return '';seen[n]=1;return '<option value="'+esc(n)+'">';}).join('');}
+  fillSubs(); M.$('[data-k="專案"]').addEventListener('input',fillSubs);
+  var snap=JSON.stringify(vals());
+  function say(h,c){M.$('[data-msg]').innerHTML=h?'<div class="v21-msg '+(c||'info')+'">'+h+'</div>':'';}
+  W.guardDirty(M,function(){return JSON.stringify(vals())!==snap;},save);
+  function save(){
+    var v=vals(); if(!W.amNorm(v['子任務名稱'])){say('請填子任務名稱','err');return;}
+    if(v['雲端檔案（預覽連結）']&&!W.amUrl(v['雲端檔案（預覽連結）'])){say('預覽連結要是雲端硬碟的連結（https://drive.google.com/… 或 https://docs.google.com/…）','err');return;}
+    if(!v['MD 檔名']&&v['執行日期'])v['MD 檔名']=W.amNorm(v['子任務名稱'])+'_'+v['執行日期'].replace(/-/g,'')+'.md';
+    var by=M.$('[data-by]').value, B=M.$('[data-y]'); B.disabled=true; var L=W.busy('儲存 Agent Memory…');
+    var before={}; if(!isNew)FIELDS.forEach(function(k){before[k]=o[k]||'';});
+    var aft={}; Object.keys(v).forEach(function(k){if(isNew?v[k]:String(before[k]||'')!==String(v[k]||''))aft[k]=v[k];});
+    W.save('am',isNew?'':o['紀錄ID'],before,aft,{by:by,isNew:isNew,label:v['子任務名稱']}).then(function(r){
+      if(!r||!r.ok){L.fail();B.disabled=false;return;}
+      L.done('完成'); M.close('saved'); CUR.am=r.key; CUR.tab='am'; W.refreshWork(); if(opt.after)opt.after(r);
+      W.toast(r.pend?'✓ 已存，標成「待確認」':'✓ Agent Memory 已存');
+    }).catch(function(e){L.fail();B.disabled=false;say('沒有存成功：'+esc(e.message),'err');});
+  }
+  M.$('[data-y]').onclick=save; M.$('[data-n]').onclick=function(){M.close('n');};
+  var del=M.$('[data-del]'); if(del)del.onclick=function(){
+    W.confirm('刪除 Agent Memory','確定刪除「'+esc(o['紀錄ID'])+' '+esc(o['子任務名稱'])+'」這筆索引？雲端的 MD 檔不會刪。','刪除').then(function(y){
+      if(!y)return; var bf={};FIELDS.forEach(function(k){bf[k]=o[k]||'';});
+      W.save('am',o['紀錄ID'],bf,{},{del:true,by:M.$('[data-by]').value,label:o['子任務名稱']}).then(function(r){if(r&&r.ok){W.toast('✓ 已刪除');M.forceClose=true;M.close('saved');W.refreshWork();if(opt.after)opt.after(r);}}).catch(function(e){alert(e.message);});
+    });
+  };
 };
 
 /* ---- SOP 頁籤 ---- */
@@ -12518,6 +12605,8 @@ function bindBody(box,cat,no,key,T,K){
   W.$$('[data-wskcopy]',box).forEach(function(b){b.onclick=function(e){e.preventDefault();e.stopPropagation();var o=S.skills.filter(function(x){return x['Skill ID']===b.dataset.wskcopy;})[0];W.copyText(W.plainMk(o['叫用提示詞'])).then(function(ok){W.flash(b,ok===false?'✕':'✓ 已複製');});};});
   W.$$('[data-wmd]',box).forEach(function(b){b.onclick=function(e){e.preventDefault();e.stopPropagation();W.loadMd(b.dataset.wmd,function(){W.renderWork(box);});};});
   W.$$('[data-wskedit]',box).forEach(function(b){b.onclick=function(e){e.preventDefault();e.stopPropagation();var o=S.skills.filter(function(x){return x['Skill ID']===b.dataset.wskedit;})[0];CUR.skill=b.dataset.wskedit;W.openSkillDlg(cat,no,o);};});
+  W.$$('[data-wnewam]',box).forEach(function(b){b.onclick=function(e){e.preventDefault();e.stopPropagation();var su=subOf();W.openAmDlg(null,{proj:su.proj,name:su.name});};});
+  W.$$('[data-wamedit]',box).forEach(function(b){b.onclick=function(e){e.preventDefault();e.stopPropagation();var o=(S.ams||[]).filter(function(x){return x['紀錄ID']===b.dataset.wamedit;})[0];CUR.am=b.dataset.wamedit;if(o)W.openAmDlg(o);};});
 }
 W.on(function(k){ if(k==='pinOff'){CUR.credShow={};} });
 W._sopHtml=sopHtml;
@@ -12958,7 +13047,7 @@ function paint(){
   var M=DB.M; if(!M||M.closed)return;
   var tabs=[['pend','待確認（'+pendCount()+'）'],['sop','SOP'],['tpl','範本'],['skill','Skill'],['am','Agent Memory'],['pu','商品更新']];
   M.$('[data-top]').innerHTML=tabs.map(function(t){if(t[0]==='pend'&&!pendCount())return '';return '<button type="button" class="v21-dbtab'+(t[0]==='pend'?' pend':'')+(DB.tab===t[0]?' on':'')+'" data-dt="'+t[0]+'">'+t[1]+'</button>';}).join('')
-    +(DB.tab==='tpl'?'<button type="button" class="v21-btn" data-dnew style="margin-left:8px">＋ 新增範本</button>':DB.tab==='skill'?'<button type="button" class="v21-btn" data-dnew style="margin-left:8px">＋ 新增 Skill</button>':DB.tab==='pu'?'<button type="button" class="v21-btn" data-dnew style="margin-left:8px">＋ 新增一筆商品更新</button>':'')
+    +(DB.tab==='tpl'?'<button type="button" class="v21-btn" data-dnew style="margin-left:8px">＋ 新增範本</button>':DB.tab==='skill'?'<button type="button" class="v21-btn" data-dnew style="margin-left:8px">＋ 新增 Skill</button>':DB.tab==='pu'?'<button type="button" class="v21-btn" data-dnew style="margin-left:8px">＋ 新增一筆商品更新</button>':DB.tab==='am'?'<button type="button" class="v21-btn" data-dnew style="margin-left:8px">＋ 新增 Agent Memory</button>':'')
     +'<input type="search" placeholder="搜尋" data-q value="'+esc(DB.q)+'" aria-label="搜尋">';
   W.$$('[data-dt]',M.el).forEach(function(b){b.onclick=function(){DB.tab=b.dataset.dt;DB.sel=null;paint();};});
   var q=M.$('[data-q]'); q.oninput=function(){DB.q=q.value;paintMain();}; 
@@ -12966,6 +13055,7 @@ function paint(){
     if(DB.tab==='tpl'){var c=DB.cat||cats()[0]||'';W.openTplDlg(c,'',null,{after:function(r){DB.sel=r.key;paint();}});}
     else if(DB.tab==='skill')W.openSkillDlg(DB.cat||'','',null,{after:function(r){DB.sel=r.key;paint();}});
     else if(DB.tab==='pu')W.openPuDlg(null,{after:function(r){DB.sel=r.key;paint();}});
+    else if(DB.tab==='am')W.openAmDlg(null,{after:function(r){DB.sel=r.key;paint();}});
   };
   paintMain();
 }
@@ -13094,15 +13184,16 @@ function puPrev(){
       +'<div class="v21-empty" style="font-size:11.5px;margin-top:4px">只列得出從系統上傳的檔案；你自己在雲端硬碟拖進去的，要在雲端打開資料夾看。</div>':'<span class="v21-empty">還沒有資料夾，按「✎ 更新」丟第一個檔案就會建立</span>')+'</div></div>';
 }
 /* ---- Agent Memory：只讀索引，最新的在最上面；全文點預覽連結到雲端看 ---- */
-function amSafeUrl(u){u=String(u||'').trim();return /^https:\/\/(drive|docs)\.google\.com\//.test(u)?u:'';}
+function amSafeUrl(u){return W.amUrl(u);}
 function amList(){
-  var a=(S.ams||[]).filter(function(o){return match(o['紀錄ID']+o['子任務名稱']+o['Task ID']+o['執行 Agent']+o['SOP / Skill 版本']+o['審核狀態']+o['MD 檔名']+o['備註']);})
+  var a=(S.ams||[]).filter(function(o){return match(o['紀錄ID']+o['子任務名稱']+(o['專案']||'')+o['Task ID']+o['執行 Agent']+o['SOP / Skill 版本']+o['審核狀態']+o['MD 檔名']+o['備註']);})
     .sort(function(x,y){var t=x['審核狀態']==='範本'?1:0,u=y['審核狀態']==='範本'?1:0;return t-u||String(y['執行日期']||'').localeCompare(String(x['執行日期']||''))||String(y['紀錄ID']).localeCompare(String(x['紀錄ID']));});
   if(!a.length)return '<div class="v21-blank">'+(DB.q?'沒有符合的紀錄':'〈Agent Memory〉分頁還沒有紀錄')+'</div>';
-  return '<div class="v21-note">每次任務的 Agent 工作記憶。這裡只放索引，全文點「預覽」到雲端「工作管理系統/Agent Memory」看。新增或修改請直接改試算表〈Agent Memory〉分頁。</div>'+a.map(function(o){
-    var st=o['審核狀態']||'';
-    return '<button type="button" class="v21-it'+(DB.sel===o['紀錄ID']?' on':'')+'" data-dam="'+esc(o['紀錄ID'])+'"><span class="t">'+esc(o['紀錄ID'])+'　'+esc(o['子任務名稱']||'')+(st?'<span class="v21-tag'+(st==='待審核'?' pend':'')+'">'+esc(st)+'</span>':'')+'</span>'
-      +'<span class="s">'+esc(o['執行日期']?W.mdFull(o['執行日期']):'日期待補')+(o['執行 Agent']?'・'+esc(o['執行 Agent']):'')+(o['SOP / Skill 版本']?'・'+esc(o['SOP / Skill 版本']):'')+'</span></button>';
+  return '<div class="v21-note">每次任務的 Agent 工作記憶。這裡只放索引，全文點「預覽」到雲端「工作管理系統/Agent Memory」看。用「專案＋子任務名稱」掛到子任務，編輯子任務的 Agent Memory 頁籤看得到。</div>'+a.map(function(o){
+    var st=o['審核狀態']||'', pd=W.pendFor('am',o['紀錄ID']).length;
+    return '<button type="button" class="v21-it'+(DB.sel===o['紀錄ID']?' on':'')+'" data-dam="'+esc(o['紀錄ID'])+'"><span class="t">'+esc(o['紀錄ID'])+'　'+esc(o['子任務名稱']||'')+(st?'<span class="v21-tag'+(st==='待審核'?' pend':'')+'">'+esc(st)+'</span>':'')+(pd?'<span class="v21-tag pend">待確認</span>':'')+'</span>'
+      +'<span class="s">'+esc(o['執行日期']?W.mdFull(o['執行日期']):'日期待補')+(o['執行 Agent']?'・'+esc(o['執行 Agent']):'')+(o['SOP / Skill 版本']?'・'+esc(o['SOP / Skill 版本']):'')+'</span>'
+      +(o['專案']?'<span class="also">'+esc(o['專案'])+'</span>':'')+'</button>';
   }).join('');
 }
 function amPrev(){
@@ -13110,8 +13201,9 @@ function amPrev(){
   if(!o)return '<div class="v21-blank">點左邊的紀錄看索引</div>';
   var url=amSafeUrl(o['雲端檔案（預覽連結）']);
   var row=function(k,v,first){return '<div class="v21-sec"'+(first?' style="border-top:0"':'')+'><div class="lb">'+esc(k)+'</div><div class="ct">'+(v?esc(v):'<span class="v21-empty">—</span>')+'</div></div>';};
-  return '<div class="hd"><b>'+esc(o['紀錄ID'])+'　'+esc(o['子任務名稱']||'')+'</b><span class="sp"></span>'+(url?'<a class="v21-btn pri" href="'+esc(url)+'" target="_blank" rel="noopener">☁ 預覽 MD 檔</a>':'')+'</div>'
-    +row('Task ID',o['Task ID'],1)+row('執行日期',o['執行日期']?W.mdFull(o['執行日期']):'')+row('執行 Agent',o['執行 Agent'])
+  return '<div class="hd"><b>'+esc(o['紀錄ID'])+'　'+esc(o['子任務名稱']||'')+'</b><span class="sp"></span>'+(url?'<a class="v21-btn" href="'+esc(url)+'" target="_blank" rel="noopener">☁ 預覽 MD 檔</a>':'')+'<button type="button" class="v21-btn pri" data-pedit>✎ 更新</button></div>'
+    +W.pendBanner('am',o['紀錄ID'],o['子任務名稱'])
+    +row('專案',o['專案'],1)+row('Task ID',o['Task ID'])+row('執行日期',o['執行日期']?W.mdFull(o['執行日期']):'')+row('執行 Agent',o['執行 Agent'])
     +row('SOP / Skill 版本',o['SOP / Skill 版本'])+row('審核狀態',o['審核狀態'])
     +'<div class="v21-sec"><div class="lb">MD 檔</div><div class="ct">'+(url?'<a href="'+esc(url)+'" target="_blank" rel="noopener">☁ '+esc(o['MD 檔名']||'開啟雲端檔案')+'</a>':(o['MD 檔名']?esc(o['MD 檔名'])+'　<span class="v21-empty">（還沒有預覽連結）</span>':'<span class="v21-empty">—</span>'))+'</div></div>'
     +(o['備註']?'<div class="v21-sec"><div class="lb">備註</div><div class="ct">'+W.richText(o['備註'])+'</div></div>':'')
@@ -13131,6 +13223,7 @@ function bindMain(main){
     else if(DB.tab==='tpl'){var t=(APP.tpl||[]).filter(function(x){return x.key===DB.sel;})[0];var l=(t.links||[])[0]||{cat:DB.cat||firstCat(t),no:''};W.openTplDlg(l.cat,l.no==null?'':l.no,t,{after:after});}
     else if(DB.tab==='skill'){var o=S.skills.filter(function(x){return x['Skill ID']===DB.sel;})[0];var l2=W.links(o['掛載步驟'])[0]||{cat:'',no:''};W.openSkillDlg(l2.cat,l2.no==null?'':l2.no,o,{after:after});}
     else if(DB.tab==='pu'){W.openPuDlg(S.pus.filter(function(x){return x['更新ID']===DB.sel;})[0],{after:after});}
+    else if(DB.tab==='am'){var a=(S.ams||[]).filter(function(x){return x['紀錄ID']===DB.sel;})[0];if(a)W.openAmDlg(a,{after:after});}
   };
   W.$$('[data-wact]',main).forEach(function(b){b.onclick=function(e){e.preventDefault();W.tplAct(b.dataset.wact,(APP.tpl||[]).filter(function(t){return t.key===b.dataset.tk;})[0],b);};});
   W.$$('[data-wskcopy]',main).forEach(function(b){b.onclick=function(){var o=S.skills.filter(function(x){return x['Skill ID']===b.dataset.wskcopy;})[0];W.copyText(W.plainMk(o['叫用提示詞'])).then(function(){W.flash(b,'✓ 已複製');});};});
