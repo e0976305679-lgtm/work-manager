@@ -10,7 +10,7 @@
 var CFG = {
   CLIENT_ID: '246482775527-4jfjrv3f2iqmb72qqussl5aj1fgg0dps.apps.googleusercontent.com',
   SESSION_DAYS: 30,
-  READ_SHEETS: ['任務主表', '設定', '循環步驟表', '假日表', '週期任務', '範本庫', '短名'],
+  READ_SHEETS: ['任務主表', '設定', '循環步驟表', '假日表', '週期任務', '範本庫', '短名', 'Skill庫', '商品更新'],
   ACC: '帳號', STAGE: '暫存區', STAGE_DATA: '暫存資料', NOTES: '主管意見',
   CHUNK: 40000,
   SITE: 'https://e0976305679-lgtm.github.io/work-manager/',
@@ -56,6 +56,8 @@ function setup() {
   subSheet_();        // 主管訂閱（每日回報／週報）
   installSub_();      // 每 10 分鐘看一次有沒有該寄的訂閱信（也順便檢查每日信、週報有沒有如期寄出）
   alertTo_();         // 記住出錯通知要寄給誰（〈帳號〉頁讀不到時也寄得出去）
+  libSheets9_();      // 第 9 批：〈Skill庫〉〈商品更新〉〈修改紀錄〉，〈循環步驟表〉〈範本庫〉補新欄
+  try { folderPath9_([L9.ROOT]); } catch (e) {}   // 也讓「雲端硬碟」權限在授權時一起給
   return '設定完成';
 }
 function sheet_(name, header) {
@@ -200,7 +202,8 @@ var API = {
       notes: notesFor_(who),
       ai: aiState_(),
       backupUrl: 'https://docs.google.com/spreadsheets/d/' + ss.getId() + '/export?format=xlsx',
-      sheetUrl: ss.getUrl()
+      sheetUrl: ss.getUrl(),
+      lib9: lib9State_()
     };
   },
   /* 每次操作：寫一列以上的紀錄到〈暫存區〉，並更新完整的未儲存內容 */
@@ -245,7 +248,7 @@ var API = {
         if (op.type === 'new') ensureFormulas_(sh, op.row);
         op.writes.forEach(function (w) { writeCell_(sh.getRange(w.col + op.row), w, tz); });
       });
-      if (req.tpl) writeTemplates_(ss, req.tpl);
+      if (req.tpl && !tplIsV9_(ss)) writeTemplates_(ss, req.tpl);   // 第 9 批起範本改成一筆一筆存（lib），舊網頁送來的整張範本不寫
       if (req.stamp) {
         var set = ss.getSheetByName('設定');
         if (set) set.getRange(req.stamp.col + req.stamp.row).setNumberFormat('@').setValue(req.stamp.val);
@@ -334,6 +337,15 @@ var API = {
   aiTest: function (req, who) { needEdit_(who); return { ok: true, lines: aiTest_(req) }; },
   notes: function (req, who) { return { ok: true, notes: (who.role === '編輯' && req.preview) ? [] : notesFor_(who) }; },
   /* 主管訂閱：只讀寫自己那一列；擁有者（預覽主管畫面時）只能看預覽、試寄給自己 */
+  /* 第 9 批：資料庫 */
+  lib: function (req, who) { needEdit_(who); var lock = LockService.getScriptLock(); lock.waitLock(20000); try { return libSave_(req, who); } finally { lock.releaseLock(); } },
+  libAct: function (req, who) { needEdit_(who); var lock = LockService.getScriptLock(); lock.waitLock(20000); try { return libAct_(req, who); } finally { lock.releaseLock(); } },
+  libState: function (req, who) { needEdit_(who); return { ok: true, lib9: lib9State_() }; },
+  up: function (req, who) { needEdit_(who); return up9_(req); },
+  fget: function (req, who) { needEdit_(who); return fget9_(req); },
+  pufolder: function (req, who) { needEdit_(who); return puFolder9_(req); },
+  ls: function (req, who) { needEdit_(who); return ls9_(req); },
+  cred: function (req, who) { needEdit_(who); var lock = LockService.getScriptLock(); lock.waitLock(20000); try { return cred9_(req, who); } finally { lock.releaseLock(); } },
   subGet: function (req, who) { return { ok: true, sub: subState_(who) }; },
   subSet: function (req, who) {
     if (who.role !== '檢視') return { ok: false, err: 'sub_owner' };
@@ -363,6 +375,7 @@ var VIEW_SHEETS = ['任務主表', '設定', '循環步驟表', '假日表', '�
 function readView_() {
   var out = readSheets_().filter(function (s) { return VIEW_SHEETS.indexOf(s.name) >= 0; });
   out.forEach(function (s) {
+    if (s.name === '循環步驟表') { stripSop9_(s); return; }
     if (s.name !== '任務主表') return;
     var v = s.values, hr = -1, col = -1;
     for (var r = 0; r < Math.min(12, v.length) && col < 0; r++)
@@ -1540,4 +1553,402 @@ function testDailyFail() {
 }
 function dailyDigestForce_() {
   try { dailyDigest_(true); } catch (e) { failAlert_('daily', e, { force: true }); }
+}
+
+/* ======================= 第 9 批：資料庫（SOP／範本／Skill／商品更新） =======================
+   - SOP 存在〈循環步驟表〉五欄：網址・路徑（原 SOP 欄）、步驟、提示詞／指令、交棒、參考
+   - 範本〈範本庫〉、技能〈Skill庫〉、商品更新〈商品更新〉，每次修改記在〈修改紀錄〉
+   - 按儲存就立刻寫入那一筆（lib）；寫之前比對打開時的內容，有人改過就整筆不寫，回傳雲端現在的版本
+   - 修改者不是擁有者（例如 Agent 04）→ 紀錄標「待確認」，擁有者確認或改回（libAct）
+   - 檔案存在擁有者的雲端硬碟「工作管理系統」資料夾（只用 drive.file 權限：程式只看得到自己建立的檔案）
+   - 帳密存在指令碼屬性（保密區），不進試算表；要輸入 PIN 才讀得到（cred）
+   ============================================================================== */
+var L9 = {
+  STEPS: '循環步驟表', TPL: '範本庫', SKILL: 'Skill庫', LOG: '修改紀錄', PU: '商品更新',
+  SOP: ['網址・路徑', '步驟', '提示詞／指令', '交棒', '參考'],
+  TPL_ADD: ['用途說明', '雲端檔案', '檔案資訊', '圖片', '修改者'],
+  SKILL_HDR: ['Skill ID', '名稱', '平台', '用途說明', '叫用提示詞', '哪裡找', '掛載步驟', '輸入', '產出', '雲端檔案', '檔案資訊', '雲端備份日期', 'AI 帳號更新日期', '狀態', '備註', '修改者', '最後更新'],
+  LOG_HDR: ['紀錄ID', '時間', '修改者', '類型', '對象', '名稱', '欄位', '改前', '改後', '狀態', '處理時間', '處理者'],
+  PU_HDR: ['更新ID', '生效日', '收到日', '主題', '重點', '雲端資料夾', '資料夾資訊', '條文', '網頁', '社群貼文', '廣告', '相關專案', '備註', '修改者', '最後更新'],
+  KIND: { sop: 'SOP', tpl: '範本', skill: 'Skill', pu: '商品更新' },
+  ROOT: '工作管理系統', MAXFILE: 25 * 1024 * 1024
+};
+function k9_(s) { return String(s == null ? '' : s).replace(/\s/g, ''); }
+function txt9_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, 'Asia/Taipei', 'yyyy-MM-dd');
+  return String(v == null ? '' : v).replace(/\r\n?/g, '\n');
+}
+function now9_() { return Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm'); }
+/* 讀一張表：找表頭列、欄位對照（欄名去掉空白） */
+function tbl9_(name, need) {
+  var sh = SpreadsheetApp.getActive().getSheetByName(name); if (!sh) return null;
+  var lr = Math.max(1, sh.getLastRow()), lc = Math.max(1, sh.getLastColumn());
+  var v = sh.getRange(1, 1, lr, lc).getValues(), hr = -1;
+  need = need || (name.indexOf(L9.STEPS) === 0 ? ['類別', '步驟號'] : name.indexOf(L9.TPL) === 0 ? ['範本ID', '範本名稱'] : null);
+  for (var r = 0; r < Math.min(12, v.length) && hr < 0; r++) {
+    var nm = v[r].map(k9_);
+    if (need ? need.every(function (n) { return nm.indexOf(n) >= 0; }) : nm[0]) hr = r;
+  }
+  if (hr < 0) return null;
+  var col = {}; v[hr].forEach(function (h, i) { var k = k9_(h); if (k && col[k] == null) col[k] = i; });
+  return { sh: sh, v: v, hr: hr, col: col, lc: lc, name: name, need: need };
+}
+function ensureCols9_(T, names) {
+  var add = names.filter(function (n) { return T.col[k9_(n)] == null; });
+  if (!add.length) return T;
+  var c0 = T.lc;
+  /* 表頭最後一欄後面接著加 */
+  var hrow = T.v[T.hr]; for (var i = hrow.length - 1; i >= 0; i--) if (String(hrow[i]).trim()) { c0 = i + 1; break; }
+  T.sh.getRange(T.hr + 1, c0 + 1, 1, add.length).setValues([add]).setFontWeight('bold');
+  return tbl9_(T.name, T.need);
+}
+function sheet9_(name, hdr) {
+  var sh = sheet_(name, hdr);
+  var T = tbl9_(name);
+  return T ? ensureCols9_(T, hdr) : tbl9_(name);
+}
+function libSheets9_() {
+  sheet9_(L9.SKILL, L9.SKILL_HDR);
+  sheet9_(L9.LOG, L9.LOG_HDR);
+  sheet9_(L9.PU, L9.PU_HDR);
+  var st = tbl9_(L9.STEPS); if (st) ensureCols9_(st, L9.SOP.slice(1));
+  var tp = tbl9_(L9.TPL); if (tp) ensureCols9_(tp, L9.TPL_ADD);
+}
+/* 一筆資料在哪一列 */
+var L9_DEF = {
+  sop: { sheet: L9.STEPS, name: function (o) { return o['類別'] + ' #' + o['步驟號'] + ' ' + o['步驟名稱']; },
+    fields: L9.SOP, keyOf: function (o) { return o['類別'] + '#' + numTxt9_(o['步驟號']); } },
+  tpl: { sheet: L9.TPL, id: '範本ID', prefix: 'T', name: function (o) { return o['範本名稱']; },
+    fields: ['範本名稱', '類型', '掛載步驟', '主旨', '收件人', '副本', '內容', '原檔路徑／連結', '釘選', '備註', '用途說明', '雲端檔案', '檔案資訊', '圖片'] },
+  skill: { sheet: L9.SKILL, id: 'Skill ID', prefix: 'S', name: function (o) { return o['名稱']; },
+    fields: ['名稱', '平台', '用途說明', '叫用提示詞', '哪裡找', '掛載步驟', '輸入', '產出', '雲端檔案', '檔案資訊', '雲端備份日期', 'AI 帳號更新日期', '狀態', '備註'] },
+  pu: { sheet: L9.PU, id: '更新ID', prefix: 'U', name: function (o) { return o['主題']; },
+    fields: ['生效日', '收到日', '主題', '重點', '雲端資料夾', '資料夾資訊', '條文', '網頁', '社群貼文', '廣告', '相關專案', '備註'] }
+};
+function numTxt9_(x) { var n = parseFloat(x); return isNaN(n) ? String(x || '').trim() : String(n); }
+function rowObj9_(T, r) {
+  /* 用原本的欄名回傳（含空白） */
+  var out = {}; T.v[T.hr].forEach(function (h, i) { var name = String(h).trim(); if (name && out[name] == null) out[name] = txt9_(T.v[r][i]); });
+  return out;
+}
+function findRow9_(kind, T, key) {
+  for (var r = T.hr + 1; r < T.v.length; r++) {
+    if (kind === 'sop') {
+      if (String(T.v[r][T.col['類別']]).trim() + '#' + numTxt9_(T.v[r][T.col['步驟號']]) === key) return r;
+    } else if (String(T.v[r][T.col[k9_(L9_DEF[kind].id)]]).trim() === key) return r;
+  }
+  return -1;
+}
+function nextId9_(kind, T) {
+  var c = T.col[k9_(L9_DEF[kind].id)], mx = 0, pre = L9_DEF[kind].prefix;
+  for (var r = T.hr + 1; r < T.v.length; r++) { var m = String(T.v[r][c]).match(/^[A-Z](\d+)$/); if (m) mx = Math.max(mx, +m[1]); }
+  return pre + ('000' + (mx + 1)).slice(-3);
+}
+function setText9_(sh, row, col, val) {
+  var rg = sh.getRange(row, col);
+  rg.setNumberFormat('@');
+  rg.setValue(val == null ? '' : String(val));
+}
+function lastDataRow9_(T, keyCol) {
+  for (var r = T.v.length - 1; r > T.hr; r--) if (String(T.v[r][keyCol]).trim()) return r;
+  return T.hr;
+}
+function clip9_(s) { s = s == null ? '' : String(s); return s.length > 49000 ? s.slice(0, 49000) + '…（太長，後面略）' : s; }
+/* 這一筆最後一次是誰、什麼時候改的（衝突時給對照畫面用） */
+function lastLog9_(kind, key) {
+  var T = tbl9_(L9.LOG); if (!T) return null;
+  var ty = L9.KIND[kind], cT = T.col[k9_('類型')], cO = T.col[k9_('對象')], cB = T.col[k9_('修改者')], cA = T.col[k9_('時間')];
+  if (cT == null || cO == null) return null;
+  for (var i = T.v.length - 1; i > T.hr; i--) {
+    var r = T.v[i];
+    if (String(r[cT]) === ty && String(r[cO]) === String(key)) return { by: String(r[cB] || ''), at: txt9_(r[cA]) };
+  }
+  return null;
+}
+function logRows9_(by, kind, key, name, changes, pend) {
+  var sh = sheet9_(L9.LOG, L9.LOG_HDR).sh, at = now9_(), ids = [];
+  var rows = changes.map(function (c) {
+    var id = 'L' + Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyMMddHHmmss') + Math.floor(Math.random() * 9000 + 1000);
+    ids.push(id);
+    return [id, at, by, L9.KIND[kind], key, name, c.f, clip9_(c.before), clip9_(c.after), pend ? '待確認' : '已生效', '', ''];
+  });
+  if (rows.length) {
+    var rg = sh.getRange(sh.getLastRow() + 1, 1, rows.length, L9.LOG_HDR.length);
+    rg.setNumberFormat('@'); rg.setValues(rows);
+  }
+  return ids;
+}
+function byOf9_(req, who) {
+  var owner = ownerName_() || who.name || '';
+  var by = String(req.by || '').trim() || owner;
+  return { by: by, pend: by !== owner, owner: owner };
+}
+/* lib：寫一筆 SOP／範本／Skill／商品更新
+   req = {kind, key（新增時省略）, isNew, del, before:{欄:打開時的值}, after:{欄:新值}, by} */
+function libSave_(req, who) {
+  var kind = req.kind, D = L9_DEF[kind]; if (!D) return { ok: false, err: 'bad_kind' };
+  libSheets9_();
+  var T = tbl9_(D.sheet); if (!T) return { ok: false, err: 'server', msg: '找不到〈' + D.sheet + '〉' };
+  var B = byOf9_(req, who), key = String(req.key || '').trim(), r = -1, isNew = !!req.isNew;
+  var after = req.after || {}, before = req.before || {};
+  Object.keys(after).forEach(function (f) { if (D.fields.indexOf(f) < 0) delete after[f]; });
+  if (!isNew) {
+    r = findRow9_(kind, T, key);
+    if (r < 0) return { ok: false, err: 'gone', msg: '這一筆已經不在了（可能被刪除或改了編號）' };
+    var cur = rowObj9_(T, r), diff = [];
+    Object.keys(before).forEach(function (f) {
+      if (cur[f] == null) return;
+      if (txt9_(cur[f]).replace(/\s+$/, '') !== txt9_(before[f]).replace(/\s+$/, '')) diff.push(f);
+    });
+    if (diff.length && !req.force) return { ok: false, err: 'conflict', fields: diff, cur: cur, kind: kind, key: key, last: lastLog9_(kind, key) };
+    if (req.del) {
+      if (kind === 'sop') return { ok: false, err: 'bad_op' };
+      var ids0 = logRows9_(B.by, kind, key, D.name(cur), [{ f: '（刪除）', before: JSON.stringify(cur), after: '' }], B.pend);
+      T.sh.deleteRow(r + 1);
+      return { ok: true, deleted: true, log: ids0, pend: B.pend };
+    }
+  } else {
+    if (kind === 'sop') return { ok: false, err: 'bad_op' };
+    var kc = T.col[k9_(D.id)];
+    r = lastDataRow9_(T, kc) + 1;
+    key = nextId9_(kind, T);
+    setText9_(T.sh, r + 1, kc + 1, key);
+    T = tbl9_(D.sheet);
+  }
+  var changes = [], cur2 = isNew ? {} : rowObj9_(T, r);
+  Object.keys(after).forEach(function (f) {
+    var c = T.col[k9_(f)]; if (c == null) return;
+    var old = isNew ? '' : txt9_(cur2[f]), nv = txt9_(after[f]);
+    if (old === nv) return;
+    setText9_(T.sh, r + 1, c + 1, nv);
+    changes.push({ f: f, before: old, after: nv });
+  });
+  if (isNew) changes.unshift({ f: '（新增）', before: '', after: key });
+  if (!changes.length) return { ok: true, row: rowObj9_(T, r), log: [], same: true, key: key };
+  if (T.col['修改者'] != null) setText9_(T.sh, r + 1, T.col['修改者'] + 1, B.by);
+  if (T.col['最後更新'] != null) setText9_(T.sh, r + 1, T.col['最後更新'] + 1, now9_());
+  SpreadsheetApp.flush();
+  T = tbl9_(D.sheet); r = isNew ? findRow9_(kind, T, key) : findRow9_(kind, T, kind === 'sop' ? key : key);
+  var row = rowObj9_(T, r);
+  var ids = logRows9_(B.by, kind, kind === 'sop' ? key : key, D.name(row), changes, B.pend);
+  return { ok: true, row: row, key: key, log: ids, pend: B.pend };
+}
+/* libAct：確認或改回〈修改紀錄〉裡的修改。req = {ids:[紀錄ID], act:'confirm'|'revert'} */
+function libAct_(req, who) {
+  var L = tbl9_(L9.LOG); if (!L) return { ok: false, err: 'server', msg: '找不到〈修改紀錄〉' };
+  var ids = (req.ids || []).map(String), at = now9_(), done = [], bad = [];
+  var rows = [];
+  for (var r = L.hr + 1; r < L.v.length; r++) if (ids.indexOf(String(L.v[r][L.col['紀錄ID']])) >= 0) rows.push(r);
+  if (req.act === 'revert') rows.reverse();
+  rows.forEach(function (r) {
+    var o = rowObj9_(L, r);
+    if (req.act === 'revert') {
+      var kind = Object.keys(L9.KIND).filter(function (k) { return L9.KIND[k] === o['類型']; })[0], D = L9_DEF[kind];
+      var T = tbl9_(D.sheet), tr = findRow9_(kind, T, o['對象']);
+      if (o['欄位'] === '（新增）') {
+        if (tr >= 0) T.sh.deleteRow(tr + 1);
+      } else if (o['欄位'] === '（刪除）') {
+        if (tr < 0) {
+          var obj = {}; try { obj = JSON.parse(o['改前']); } catch (e) {}
+          var kc = T.col[k9_(D.id)], nr = lastDataRow9_(T, kc) + 2;
+          Object.keys(obj).forEach(function (f) { var c = T.col[k9_(f)]; if (c != null) setText9_(T.sh, nr, c + 1, obj[f]); });
+        }
+      } else {
+        if (tr < 0) { bad.push({ id: o['紀錄ID'], why: '這一筆已經不在了' }); return; }
+        var c = T.col[k9_(o['欄位'])];
+        var curV = txt9_(T.v[tr][c]);
+        if (curV !== txt9_(o['改後'])) { bad.push({ id: o['紀錄ID'], why: '之後又被改過，不能直接改回', cur: curV }); return; }
+        setText9_(T.sh, tr + 1, c + 1, o['改前']);
+        if (T.col['最後更新'] != null) setText9_(T.sh, tr + 1, T.col['最後更新'] + 1, at);
+      }
+    }
+    setText9_(L.sh, r + 1, L.col['狀態'] + 1, req.act === 'revert' ? '已改回' : '已確認');
+    setText9_(L.sh, r + 1, L.col['處理時間'] + 1, at);
+    setText9_(L.sh, r + 1, L.col['處理者'] + 1, who.name || '');
+    done.push(o['紀錄ID']);
+  });
+  return { ok: !bad.length, done: done, bad: bad, err: bad.length ? 'partial' : undefined };
+}
+
+/* ---------- 雲端硬碟（Drive API v3，drive.file 權限） ---------- */
+function drv9_(method, path, opt) {
+  opt = opt || {};
+  var p = { method: method, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true };
+  if (opt.json) { p.contentType = 'application/json'; p.payload = JSON.stringify(opt.json); }
+  if (opt.payload) { p.payload = opt.payload; p.contentType = opt.contentType; }
+  var r = UrlFetchApp.fetch(/^https:/.test(path) ? path : 'https://www.googleapis.com/' + path, p), code = r.getResponseCode();
+  if (code >= 300) throw new Error('雲端硬碟回應 ' + code + '：' + r.getContentText().slice(0, 300));
+  return opt.raw ? r : JSON.parse(r.getContentText() || '{}');
+}
+var F9 = 'id,name,mimeType,size,webViewLink,thumbnailLink,parents,trashed,modifiedTime';
+function q9_(s) { return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"); }
+function folder9_(name, parent) {
+  var props = PropertiesService.getScriptProperties(), pk = 'df_' + hash_((parent || 'root') + '|' + name), id = props.getProperty(pk);
+  if (id) { try { var m = drv9_('get', 'drive/v3/files/' + id + '?fields=id,trashed'); if (!m.trashed) return id; } catch (e) {} }
+  var q = "name='" + q9_(name) + "' and mimeType='application/vnd.google-apps.folder' and trashed=false and '" + (parent || 'root') + "' in parents";
+  var l = drv9_('get', 'drive/v3/files?q=' + encodeURIComponent(q) + '&fields=files(id)');
+  id = (l.files && l.files[0]) ? l.files[0].id : drv9_('post', 'drive/v3/files?fields=id', { json: { name: name, mimeType: 'application/vnd.google-apps.folder', parents: [parent || 'root'] } }).id;
+  props.setProperty(pk, id);
+  return id;
+}
+function folderPath9_(parts) { var id = 'root'; parts.forEach(function (p) { id = folder9_(p, id); }); return id; }
+function safeName9_(s) { return String(s || '').replace(/[\\\/:*?"<>|\r\n\t]+/g, '_').replace(/\s+/g, ' ').replace(/_+/g, '_').trim().slice(0, 100) || '未命名'; }
+function ymd9_() { return Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyyMMdd'); }
+function upload9_(folderId, name, mime, bytes) {
+  var bd = 'wm9' + Utilities.getUuid().replace(/-/g, '');
+  var head = '--' + bd + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify({ name: name, parents: [folderId], mimeType: mime }) +
+    '\r\n--' + bd + '\r\nContent-Type: ' + mime + '\r\nContent-Transfer-Encoding: base64\r\n\r\n';
+  var body = head + Utilities.base64Encode(bytes) + '\r\n--' + bd + '--';
+  return drv9_('post', 'upload/drive/v3/files?uploadType=multipart&fields=' + F9, { payload: body, contentType: 'multipart/related; boundary=' + bd });
+}
+function fileInfo9_(m, folder) { return { id: m.id, name: m.name, mime: m.mimeType, size: +m.size || 0, url: m.webViewLink || ('https://drive.google.com/file/d/' + m.id + '/view'), folder: folder || (m.parents || [])[0] || '' }; }
+/* up：上傳一個檔案。req = {kind:'tpl'|'img'|'skill'|'pu', cat, step, base, ext, mime, b64, old, plat, pu(資料夾名稱)} */
+function up9_(req) {
+  var bytes = Utilities.base64Decode(String(req.b64 || ''));
+  if (!bytes.length) return { ok: false, err: 'empty' };
+  if (bytes.length > L9.MAXFILE) return { ok: false, err: 'server', msg: '檔案太大（上限 25 MB）' };
+  var ext = String(req.ext || '').replace(/^\./, '').replace(/[^\w]/g, '').slice(0, 8), dot = ext ? '.' + ext : '';
+  var base = safeName9_(req.base), step = safeName9_(req.step || ''), parts, name;
+  if (req.kind === 'tpl' || req.kind === 'img') {
+    parts = [L9.ROOT, '範本庫', safeName9_(req.cat || '未分類')];
+    if (req.kind === 'img') parts.push('信件圖片');
+    name = base + (req.step ? '_' + step : '') + '_' + ymd9_() + (req.kind === 'img' && req.n ? '_圖' + req.n : '') + dot;
+  } else if (req.kind === 'skill') {
+    parts = [L9.ROOT, 'Skill庫', safeName9_(req.plat || '其他')];
+    name = base + (req.step ? '_' + step : '') + '_' + ymd9_() + dot;
+  } else if (req.kind === 'pu') {
+    parts = [L9.ROOT, '商品更新', safeName9_(req.pu || '未命名')];
+    name = base + '_' + ymd9_() + dot;
+  } else return { ok: false, err: 'bad_kind' };
+  var fid = folderPath9_(parts);
+  var m = upload9_(fid, name, req.mime || 'application/octet-stream', bytes), moved = null;
+  if (req.old && req.kind !== 'img' && req.kind !== 'pu') {
+    try {
+      var om = drv9_('get', 'drive/v3/files/' + req.old + '?fields=id,parents');
+      var oldDir = folder9_('舊版', (om.parents || [fid])[0]);
+      drv9_('patch', 'drive/v3/files/' + req.old + '?addParents=' + oldDir + '&removeParents=' + (om.parents || []).join(',') + '&fields=id');
+      moved = req.old;
+    } catch (e) { moved = 'fail:' + errMsg_(e); }
+  }
+  return { ok: true, file: fileInfo9_(m, fid), moved: moved };
+}
+/* fget：讀檔案內容（圖片、MD、eml），或縮圖 */
+function fget9_(req) {
+  var id = String(req.id || ''); if (!/^[\w-]+$/.test(id)) return { ok: false, err: 'bad_id' };
+  var m = drv9_('get', 'drive/v3/files/' + id + '?fields=' + F9);
+  if (req.as === 'thumb') {
+    if (!m.thumbnailLink) return { ok: true, none: true, meta: fileInfo9_(m) };
+    var t = drv9_('get', String(m.thumbnailLink).replace(/=s\d+$/, '=s1200'), { raw: true });
+    return { ok: true, b64: Utilities.base64Encode(t.getContent()), mime: 'image/png', meta: fileInfo9_(m) };
+  }
+  if ((+m.size || 0) > 10 * 1024 * 1024) return { ok: false, err: 'server', msg: '檔案太大，不在系統裡讀' };
+  var r = drv9_('get', 'drive/v3/files/' + id + '?alt=media', { raw: true });
+  return { ok: true, b64: Utilities.base64Encode(r.getContent()), mime: m.mimeType, meta: fileInfo9_(m) };
+}
+/* 商品更新：建立或改名那一次更新的資料夾 */
+function puFolder9_(req) {
+  var name = safeName9_(req.name), base = folderPath9_([L9.ROOT, '商品更新']);
+  if (req.id) {
+    var m0 = drv9_('patch', 'drive/v3/files/' + req.id + '?fields=' + F9, { json: { name: name } });
+    return { ok: true, folder: fileInfo9_(m0) };
+  }
+  var id = folder9_(name, base), m = drv9_('get', 'drive/v3/files/' + id + '?fields=' + F9);
+  return { ok: true, folder: fileInfo9_(m) };
+}
+/* 列出程式放進某資料夾的檔案（drive.file：使用者自己在雲端硬碟拖進去的檔案看不到） */
+function ls9_(req) {
+  var id = String(req.id || ''); if (!/^[\w-]+$/.test(id)) return { ok: false, err: 'bad_id' };
+  var q = "'" + id + "' in parents and trashed=false and mimeType!='application/vnd.google-apps.folder'";
+  var l = drv9_('get', 'drive/v3/files?q=' + encodeURIComponent(q) + '&orderBy=name&fields=files(' + F9 + ')');
+  return { ok: true, files: (l.files || []).map(function (m) { return fileInfo9_(m, id); }) };
+}
+
+/* ---------- 保密區：帳密與 PIN ---------- */
+function credKey9_(k) { return 'cr_' + hash_('step|' + String(k || '')); }
+function credState9_() {
+  var p = PropertiesService.getScriptProperties(), all = p.getProperties(), n = {};
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf('cr_') !== 0 || k === 'cr_pin' || k === 'cr_salt' || k === 'cr_fail') return;
+    try { var o = JSON.parse(all[k]); if (o && o.k) n[o.k] = (String(o.t || '').split('\n').filter(function (x) { return x.trim(); })).length; } catch (e) {}
+  });
+  return { pin: !!p.getProperty('cr_pin'), n: n };
+}
+function pinOk9_(pin) {
+  var p = PropertiesService.getScriptProperties(), f = {};
+  try { f = JSON.parse(p.getProperty('cr_fail') || '{}'); } catch (e) {}
+  if (f.until && Date.now() < f.until) return { ok: false, err: 'pin_lock', msg: 'PIN 錯太多次，' + Math.ceil((f.until - Date.now()) / 60000) + ' 分鐘後再試' };
+  var h = p.getProperty('cr_pin'); if (!h) return { ok: false, err: 'pin_none' };
+  if (hash_(p.getProperty('cr_salt') + '|' + String(pin || '')) !== h) {
+    f.n = (f.n || 0) + 1; if (f.n >= 5) { f.until = Date.now() + 15 * 60000; f.n = 0; }
+    p.setProperty('cr_fail', JSON.stringify(f));
+    return { ok: false, err: 'pin_bad', msg: f.until ? 'PIN 錯 5 次，鎖 15 分鐘' : 'PIN 不對（還可以再試 ' + (5 - f.n) + ' 次）' };
+  }
+  p.deleteProperty('cr_fail');
+  return { ok: true };
+}
+function cred9_(req, who) {
+  var p = PropertiesService.getScriptProperties();
+  if (req.do === 'state') return { ok: true, cred: credState9_() };
+  if (req.do === 'pin') {
+    var pin = String(req.pin || '');
+    if (!/^\d{4,6}$/.test(pin)) return { ok: false, err: 'pin_fmt', msg: 'PIN 要 4～6 位數字' };
+    if (p.getProperty('cr_pin')) { var c0 = pinOk9_(req.old); if (!c0.ok) return c0; }
+    var salt = Utilities.getUuid(); p.setProperty('cr_salt', salt); p.setProperty('cr_pin', hash_(salt + '|' + pin));
+    return { ok: true, cred: credState9_() };
+  }
+  var chk = pinOk9_(req.pin); if (!chk.ok) return chk;
+  if (req.do === 'get') {
+    var raw = p.getProperty(credKey9_(req.key)); var o = raw ? JSON.parse(raw) : null;
+    return { ok: true, text: o ? o.t : '', at: o ? o.at : '', by: o ? o.by : '' };
+  }
+  if (req.do === 'set') {
+    var t = String(req.text || '').replace(/\r\n?/g, '\n').trim();
+    if (!t) p.deleteProperty(credKey9_(req.key));
+    else p.setProperty(credKey9_(req.key), JSON.stringify({ k: String(req.key), t: t, at: now9_(), by: who.name || '' }));
+    logRows9_(byOf9_(req, who).by, 'sop', String(req.key), String(req.key), [{ f: '帳密', before: '（保密區，不記內容）', after: t ? '（帳密已更新，' + t.split('\n').length + ' 行）' : '（帳密已清空）' }], false);
+    return { ok: true, cred: credState9_() };
+  }
+  return { ok: false, err: 'bad_op' };
+}
+function credPut9_(key, text, by) {
+  var p = PropertiesService.getScriptProperties(), k = credKey9_(key), old = p.getProperty(k), t0 = '';
+  try { t0 = old ? JSON.parse(old).t : ''; } catch (e) {}
+  var lines = t0 ? t0.split('\n') : [];
+  String(text || '').split('\n').forEach(function (l) { if (l.trim() && lines.indexOf(l) < 0) lines.push(l); });
+  p.setProperty(k, JSON.stringify({ k: key, t: lines.join('\n'), at: now9_(), by: by || '' }));
+}
+/* 主管檢視：〈循環步驟表〉的 SOP 五欄清空 */
+function stripSop9_(s) {
+  var v = s.values, hr = -1;
+  for (var r = 0; r < Math.min(12, v.length) && hr < 0; r++) {
+    var nm = v[r].map(k9_); if (nm.indexOf('類別') >= 0 && nm.indexOf('步驟號') >= 0) hr = r;
+  }
+  if (hr < 0) return;
+  var drop = ['SOP'].concat(L9.SOP).map(k9_), cols = [];
+  v[hr].forEach(function (h, i) { if (drop.indexOf(k9_(h)) >= 0) cols.push(i); });
+  for (var r2 = hr + 1; r2 < v.length; r2++) cols.forEach(function (c) { v[r2][c] = ''; });
+}
+/* .eml（Outlook 打開就是一封新信草稿）：HTML 內文＋內嵌圖片（cid） */
+function b64wrap9_(s) { return String(s).replace(/(.{76})/g, '$1\r\n'); }
+function mimeHdr9_(s) { s = String(s || ''); return /^[\x20-\x7e]*$/.test(s) ? s : '=?UTF-8?B?' + Utilities.base64Encode(s, Utilities.Charset.UTF_8) + '?='; }
+function eml9_(o) {
+  var bd = 'wm9rel' + Utilities.getUuid().replace(/-/g, '');
+  var html = '<html><head><meta charset="utf-8"></head><body>' + (o.html || '') + '</body></html>';
+  var L = ['X-Unsent: 1', 'MIME-Version: 1.0', 'Subject: ' + mimeHdr9_(o.subj || '')];
+  if (o.to) L.push('To: ' + mimeHdr9_(o.to));
+  if (o.cc) L.push('Cc: ' + mimeHdr9_(o.cc));
+  L.push('Content-Type: multipart/related; boundary="' + bd + '"', '', '--' + bd, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', b64wrap9_(Utilities.base64Encode(html, Utilities.Charset.UTF_8)));
+  (o.imgs || []).forEach(function (im) {
+    L.push('--' + bd, 'Content-Type: ' + im.mime, 'Content-Transfer-Encoding: base64', 'Content-ID: <' + im.cid + '>', 'Content-Disposition: inline; filename="' + mimeHdr9_(im.name || im.cid) + '"', '', b64wrap9_(im.b64));
+  });
+  L.push('--' + bd + '--', '');
+  return Utilities.newBlob(L.join('\r\n'), 'message/rfc822').getBytes();
+}
+
+function tplIsV9_(ss) { var T = tbl9_(L9.TPL); return !!(T && T.col['檔案資訊'] != null); }
+/* 網頁載入時要的：擁有者名稱、帳密筆數、還沒確認的修改 */
+function lib9State_() {
+  var pend = [], L = tbl9_(L9.LOG);
+  if (L) for (var r = L.hr + 1; r < L.v.length; r++) if (String(L.v[r][L.col['狀態']]) === '待確認') pend.push(rowObj9_(L, r));
+  return { owner: ownerName_(), cred: credState9_(), pend: pend, v9: tplIsV9_() };
 }
