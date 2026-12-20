@@ -10,7 +10,7 @@
 var CFG = {
   CLIENT_ID: '246482775527-4jfjrv3f2iqmb72qqussl5aj1fgg0dps.apps.googleusercontent.com',
   SESSION_DAYS: 30,
-  READ_SHEETS: ['任務主表', '設定', '循環步驟表', '假日表', '週期任務', '範本庫', '短名', 'Skill庫', '商品更新'],
+  READ_SHEETS: ['任務主表', '設定', '循環步驟表', '假日表', '週期任務', '範本庫', '短名', 'Skill庫', '商品更新', 'Agent Memory'],
   ACC: '帳號', STAGE: '暫存區', STAGE_DATA: '暫存資料', NOTES: '主管意見',
   CHUNK: 40000,
   SITE: 'https://e0976305679-lgtm.github.io/work-manager/',
