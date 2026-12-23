@@ -13440,7 +13440,7 @@ function saveDraft(){
 }
 function touch(){d.edited=true;d.id=randomId();saveDraft()}
 async function switchProject(i){
- if(liveMic){liveMic.abort();liveMic=null}
+ stopMic()
  let n=++seq;pr=projects[i];d=blank();
  if(!pr){loading=false;$('editor').inert=false;renderDraft();return}
  sessionKey=JSON.stringify([demo?'demo':'work',user(),pr.key]);loading=true;$('editor').inert=true;
@@ -13559,16 +13559,38 @@ function addFiles(files){
 async function copy(s){try{await navigator.clipboard.writeText(s);if($('dlg').open)$('warn').textContent='已複製';else inform('已複製')}catch(e){dialog('請手動複製','<textarea rows="8" id="copyOut" readonly>'+esc(s)+'</textarea>');$('copyOut').select()}}
 function changedRaw(){d.raw=$('raw').value;d.stale=!!d.clean;touch();summary()}
 function stopMic(){if(liveMic){let mic=liveMic;liveMic=null;mic.abort();$('micro').textContent='語音輸入'}}
+function appendTranscript(txt){
+ if(!txt.trim())return false;
+ d.speech+=(d.speech?'\n':'')+txt;
+ $('raw').value+=($('raw').value?'\n':'')+txt;
+ changedRaw();return true;
+}
+function dictation(reason){
+ if(!active||$('dlg').open)return;
+ if(liveMic||writing)return inform('請先完成目前的錄音或整理。');
+ dialog('鍵盤語音交辦','<div class="well">'+esc(reason||'')+'請點一下文字框，用手機鍵盤的麥克風說話，或貼上語音轉出的文字。這段文字會加入交辦內容，另存為原始逐字稿。</div><textarea aria-label="鍵盤語音逐字稿" id="dictated" rows="6" maxlength="24000" placeholder="在這裡使用鍵盤語音輸入…"></textarea><div class="actions">'+btn('dictKeep','只保留逐字稿')+btn('dictAI','保留逐字稿並整理','','pri')+'</div>');
+ $('dictated').focus();
+}
 function mic(){
  if(liveMic){liveMic.stop();return}
+ if(writing)return inform('整理進行中，請稍候。');
  let R=window.SpeechRecognition||window.webkitSpeechRecognition;
- if(!R)return inform('此瀏覽器無法直接辨識語音，可改用鍵盤的麥克風輸入。');
+ if(!R)return dictation('瀏覽器未提供語音辨識。');
  if(demo)return inform('離線試用不呼叫語音服務，可使用鍵盤輸入。');
- let rec=new R();liveMic=rec;rec.lang='zh-TW';rec.continuous=true;rec.interimResults=false;
- rec.onresult=e=>{if(liveMic!==rec)return;for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal){let s=e.results[i][0].transcript;d.speech+=(d.speech?'\n':'')+s;$('raw').value+=($('raw').value?'\n':'')+s;changedRaw()}};
- rec.onerror=e=>{if(e.error!=='aborted')inform('語音辨識未成功，請檢查麥克風權限或改用鍵盤。')};
- rec.onend=()=>{if(liveMic===rec){liveMic=null;$('micro').textContent='語音輸入';if(d.speech&&$('auto').checked&&active)organize()}};
- try{rec.start();$('micro').textContent='停止語音'}catch(e){stopMic();inform('此裝置暫時無法使用語音辨識')}
+ let rec,added=false;
+ try{rec=new R()}catch(e){return dictation('裝置無法啟動語音辨識。')}
+ liveMic=rec;rec.lang='zh-TW';rec.continuous=true;rec.interimResults=false;
+ rec.onresult=e=>{if(liveMic!==rec)return;for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal)added=appendTranscript(e.results[i][0].transcript)||added};
+ rec.onerror=e=>{
+  if(liveMic!==rec)return;
+  liveMic=null;$('micro').textContent='語音輸入';
+  if(e.error==='aborted')return;
+  if(added)return inform('已保留聽到的部分，請確認後按 AI 整理。');
+  const reason={'not-allowed':'瀏覽器未取得麥克風權限。','service-not-allowed':'裝置未開啟辨識服務。','audio-capture':'沒有可用的麥克風。','no-speech':'沒有聽到語音。','network':'語音服務未連線。'};
+  dictation(reason[e.error]||'未取得語音文字。')
+ };
+ rec.onend=()=>{if(liveMic===rec){liveMic=null;$('micro').textContent='語音輸入';if(!added)return dictation('沒有收到語音文字。');if($('auto').checked&&active)organize()}};
+ try{$('micro').textContent='停止語音';rec.start()}catch(e){stopMic();dictation('裝置暫時無法使用語音辨識。')}
 }
 async function organize(){
  if(writing||!d.raw.trim())return inform('先輸入交辦內容');
@@ -13641,6 +13663,15 @@ const handle=(a,x)=>{
  case 'templates':dialog('從範本庫加選','<small>已掛在勾選步驟的範本自動帶入。此處可以補選其他範本。</small>'+allTpl().map(t=>'<label class="pick"><input type="checkbox" data-template="'+esc(t.key)+'" '+(d.extra.includes(t.key)?'checked':'')+'><span>'+esc(t.name)+'<small>'+esc(t.id+' · '+t.type)+'</small></span></label>').join('')+'<div class="actions">'+btn('usetpl','確認加選','','pri')+'</div>');break;
  case 'usetpl':d.extra=[...root.querySelectorAll('[data-template]:checked')].map(e=>e.dataset.template);close();touch();summary();break;
  case 'voice':mic();break;
+ case 'dictate':dictation();break;
+ case 'dictKeep':case 'dictAI':{
+  let txt=$('dictated').value;
+  if(txt.length+d.raw.length+1>24000)return inform('合計字數較多，請分段交辦。');
+  if(!appendTranscript(txt))return inform('請先輸入逐字稿。');
+  close();$('rawView').open=true;
+  if(a==='dictAI')return organize();
+  inform('已加入原始逐字稿');break;
+ }
  case 'tidy':return organize();
  case 'useRaw':d.clean='';$('clean').value='';d.stale=false;touch();summary();break;
  case 'reset':dialog('清除這個專案的本機草稿？','附件、逐字稿與勾選會一起清除，已派發的工作不受影響。<div class="actions">'+btn('wipe','清除草稿','','pri')+'</div>');break;
@@ -13683,7 +13714,7 @@ dialog:has(.overview){width:min(980px,94vw)}.overview{display:grid;grid-template
  <section class="panel" id="editor"><div class="between hd"><h2 class="row">${icon(7)}任務打包 <span class="badge" id="amount"></span></h2><small id="save"></small></div>
  <div class="pack"><div class="tags" id="chosen"></div><div id="mismatch"></div>
  <textarea aria-label="交辦內容" id="raw" rows="4" maxlength="24000" placeholder="直接交代這次要做的事，或按語音輸入…"></textarea>
- <div class="between"><button id="micro" data-do="voice">${icon(9,16)} 語音輸入</button><button data-do="tidy" id="tidy">${demo?'試排版':'AI 整理'}</button></div>
+ <div class="between"><button id="micro" data-do="voice">${icon(9,16)} 語音輸入</button><button class="plain" data-do="dictate">鍵盤語音</button><button data-do="tidy" id="tidy">${demo?'試排版':'AI 整理'}</button></div>
  <small>${demo?'範例僅示範分段，沒有連接雲端模型。':'語音由瀏覽器辨識，可能使用雲端服務。AI 整理只送出遮罩後的交辦文字。'}</small>
  <label class="row sub" ${demo?'hidden':''}><input id="auto" type="checkbox" checked>語音結束自動整理</label>
  <details id="rawView" hidden><summary>原始語音逐字稿</summary><div id="literal" class="pre"></div></details>
