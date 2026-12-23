@@ -1956,3 +1956,113 @@ function lib9State_() {
   if (L) for (var r = L.hr + 1; r < L.v.length; r++) if (String(L.v[r][L.col['狀態']]) === '待確認') pend.push(rowObj9_(L, r));
   return { owner: ownerName_(), cred: credState9_(), pend: pend, v9: tplIsV9_() };
 }
+
+/* 第四頁 v1.0 — 僅限編輯者。由原 doPost 驗證身分，既有 API 不變。 */
+var AG4Q_=['任務包ID','建立時間','專案','子任務摘要','任務包網址','狀態','領取者','成果網址','子任務快照','驗收記錄','派工人','請求指紋'];
+var AG4M_=['訊息ID','時間','角色','類型','內容','任務包ID','連結','處理狀態','回覆','回覆時間'];
+function ag4Table_(kind,create){
+  var q=kind==='q', h=q?AG4Q_:AG4M_,name=q?'Agent 派工清單':'Agent 訊息中心';
+  var ss=SpreadsheetApp.getActive(), sh=ss.getSheetByName(name);
+  if(!sh&&!create)return {rows:[]};
+  if(!sh)sh=sheet_(name,h);
+  var values=sh.getDataRange().getDisplayValues();
+  if(JSON.stringify(values.shift())!==JSON.stringify(h))throw Error(name+' 欄位不符，已停止，未覆蓋原表');
+  var seen=Object.create(null);
+  var rows=values.map(function(v,i){
+    if(!v[0] && v.join('').trim())throw Error(name+' 第 '+(i+2)+' 列缺少 ID');
+    if(!v[0])return null;
+    if(seen[v[0]])throw Error(name+' 有重複 ID，請核對 '+v[0]);
+    seen[v[0]]=true;
+    return {n:i+2,v:v};
+  }).filter(Boolean);
+  return {sh:sh,rows:rows};
+}
+function ag4Str_(v,n){
+  var s=String(v==null?'':v);
+  if(s.length>(n||30000))throw Error('欄位過長，請改用附件');
+  return /^\s*[=+@-]/.test(s)?"'"+s:s;
+}
+function ag4View_(){
+  var q=ag4Table_('q',false),m=ag4Table_('m',false);
+  var links=(PropertiesService.getScriptProperties().getProperty('AG4_CHANNELS')||'').split(',');
+  return {ok:true,channels:[''].concat(links.slice(0,5)),ready:!!(q.sh&&m.sh),q:q.rows.map(function(r){return r.v.slice(0,10)}),m:m.rows.map(function(r){return r.v})};
+}
+function ag4Find_(t,id){
+  var r=t.rows.filter(function(r){return r.v[0]===id;})[0];
+  if(!r)throw Error('找不到此筆紀錄，請重新整理');
+  return r;
+}
+function ag4Main_(p){
+  var sh=SpreadsheetApp.getActive().getSheetByName('任務主表'), v=sh.getDataRange().getValues();
+  var h=v.slice(0,12).map(function(r){return r.map(function(c){return String(c).replace(/\s/g,"")})}).filter(function(r){return r.indexOf('專案')>=0&&r.indexOf('子任務名稱')>=0;})[0];
+  if(!h||h.indexOf('循環步驟')<0||h.indexOf('類別')<0)throw Error('找不到任務主表欄名');
+  var used={};
+  p.tasks.forEach(function(t){
+    var r=v[t.row-1];
+    function cell(n){return r?String(r[h.indexOf(n)]==null?'':r[h.indexOf(n)]).trim():''}
+    if(!r||used[t.row]||cell('專案')!==p.name||cell('類別')!==p.cat||cell('子任務名稱')!==t.name||String(t.step||'')!==String(+cell('循環步驟')||''))throw Error('子任務已異動或未儲存，請重讀試算表後重新選擇');
+    used[t.row]=true;
+  });
+}
+function ag4Publish_(p,q,who){
+  if(!p||!/^P[0-9a-f]{24}$/.test(p.id)||!p.name||!Array.isArray(p.tasks)||!p.tasks.length||!Array.isArray(p.files)||!p.text||p.text.length>400000)throw Error('請確認任務包內容完整');
+  var fingerprint='h'+hash_(JSON.stringify(p)), existing=q.rows.filter(function(x){return x.v[0]===p.id;})[0];
+  if(existing){
+    if(existing.v[11]!==fingerprint||existing.v[10]!==who.email)throw Error('任務包版本不同，請確認派工紀錄');
+    return;
+  }
+  ag4Main_(p);
+  var tally=0, used={};
+  p.files.forEach(function(f){
+    tally+=f.data.length;
+    if(!f.name||!/^[-+.\w]+\/[-+.\w]+$/.test(f.type)||!f.data||tally>14*1024*1024)throw Error('附件無效或合計超過 10 MB');
+  });
+  var snap=ag4Str_(JSON.stringify(p.tasks)), summary=ag4Str_(p.tasks.map(function(t){return '#'+(t.step||'–')+' '+t.name}).join(' ｜ '));
+  // 未完成上傳前不發布列。重試復用相同 ID 的資料夾與已上傳的檔案。
+  var folder=folderPath9_([L9.ROOT,'Agent 工作區',p.id+'_'+fingerprint.slice(0,12)]);
+  var prior=drv9_('get','drive/v3/files?q='+encodeURIComponent("'"+folder+"' in parents and trashed=false")+'&pageSize=1000&fields=files(name,size)');
+  function put(name,type,bytes){
+    if((prior.files||[]).some(function(f){return f.name===name&&+f.size===bytes.length;}))return;
+    upload9_(folder,name,type,bytes);
+  }
+  p.files.forEach(function(f,i){put((i+1)+'_'+safeName9_(f.name),f.type,Utilities.base64Decode(f.data));});
+  put('00_派工說明.md','text/markdown',Utilities.newBlob(p.text,'text/plain').getBytes());
+  ag4Main_(p);
+  q.sh.appendRow([p.id,now9_(),ag4Str_(p.name),summary,'https://drive.google.com/drive/folders/'+folder,'待領取','','',snap,'{}',ag4Str_(who.email),fingerprint]);
+}
+API.agent4=function(req,who){
+  needEdit_(who);
+  if(req.action==='list')return ag4View_();
+  var lock=LockService.getScriptLock();lock.waitLock(25000);
+  try{
+    var q=ag4Table_('q',true),m=ag4Table_('m',true);
+    var a=req.action,r,v,answer;
+    if(a==='init'){} // 建立專用索引，原有工作表一律不寫
+    else if(a==='send')ag4Publish_(req.pack,q,who);
+    else if(a==='role'){
+      if(!/^0[0-5]$/.test(req.role)||!String(req.value||'').trim())throw Error('角色或指示空白');
+      var prev=m.rows.filter(function(x){return x.v[2]===req.role&&x.v[3]==='角色設定';}).pop();
+      if((prev?prev.v[0]:'')!==req.base)throw Error('已有新版角色指示，請同步後重試');
+      m.sh.appendRow(['R'+Utilities.getUuid(),now9_(),"'"+req.role,'角色設定',ag4Str_(req.value,8000),'','','平台版','','']);
+    }else if(a==='decision'){
+      if(!Array.isArray(req.ids)||!req.ids.length||!['已同意','略過'].includes(req.result))throw Error('缺少建議');
+      var rows=req.ids.map(function(id){var x=ag4Find_(m,id);if(x.v[3]!=='建議'||!['待確認',''].includes(x.v[7]))throw Error('建議已處理，請同步');return x;});
+      rows.forEach(function(x){m.sh.getRange(x.n,8,1,3).setValues([[req.result,req.result,now9_()]]);});
+    }else if(a==='reply'){
+      r=ag4Find_(m,req.id);
+      if(r.v[3]==='角色設定'||r.v[3]==='建議'||r.v[8]||!String(req.value||'').trim())throw Error('此訊息已處理或內容空白');
+      m.sh.getRange(r.n,8,1,3).setValues([['已回覆',ag4Str_(req.value,8000),now9_()]]);
+    }else if(a==='review'){
+      r=ag4Find_(q,req.id);v=r.v;
+      if(!['待驗收','已交付','退修'].includes(v[5])||v[9]!==req.base)throw Error('狀態或驗收紀錄已變更，請同步');
+      var items=JSON.parse(v[8]),key=String(req.index),checks=JSON.parse(v[9]||'{}');
+      if(!/^\d+$/.test(key)||!items[key]||!['核可','退修'].includes(req.result)|| (req.result==='退修'&&!String(req.value||'').trim()))throw Error('請確認驗收項目及退修說明');
+      checks[key]={state:req.result,note:String(req.value||'').slice(0,1200),at:now9_()};
+      var status=items.every(function(t,i){return checks[i]&&checks[i].state==='核可'})?'已驗收':items.some(function(t,i){return checks[i]&&checks[i].state==='退修'})?'退修':'待驗收';
+      var payload=ag4Str_(JSON.stringify(checks));
+      q.sh.getRange(r.n,10).setValue(payload);q.sh.getRange(r.n,6).setValue(status);
+    }else throw Error('未支援此操作');
+    SpreadsheetApp.flush();
+    return ag4View_();
+  }finally{lock.releaseLock();}
+};
