@@ -13501,27 +13501,67 @@ function roleDialog(i){
  dialog('0'+i+'　'+names[i],'<div class="well">此處保存平台派工用的角色指示。初始建議依既有分工整理，未讀取或覆寫 Duet 頻道。新版本只套用到下次派工。</div><textarea aria-label="角色指示" id="roleText" maxlength="8000" rows="7">'+esc(roleText(i))+'</textarea><div class="tools">'+(versions.length?btn('lastRole','載入上一版',i):'')+btn('copyRole','複製指示')+(demo?'':'<a class="btn" target="_blank" rel="noopener noreferrer" href="https://claude.ai/duet/'+channel(i)+'">開啟 Duet ↗</a>')+'</div><div class="actions">'+btn('roleSave','保存平台版',i,'pri')+'</div>');
 }
 function showInbox(){
+ const checked=new Set([...root.querySelectorAll('[data-adv]:checked')].map(el=>el.dataset.aid));
  let timeline=state.m.map((m,i)=>({m,i})).reverse().filter(({m})=>!['角色設定','連線驗證'].includes(m[3]));
  let adv=timeline.filter(({m})=>m[3]==='建議'&&['','待確認'].includes(m[7]));
  let unread=m=>!readIds.has(m[0])&&!m[8]&&!['已同意','略過'].includes(m[7]);
  $('team').innerHTML=names.map((n,i)=>{let count=timeline.filter(({m})=>+m[2]===i&&unread(m)).length;
  return btn('role',avatar(i)+'<span>0'+i+' '+n+'<small>'+(version(i).length?'平台 v'+version(i).length:'角色指示')+'　›</small></span>'+(count?tag(count):''),i,'role')}).join('');
- $('suggest').innerHTML=adv.length?'<div class="advice"><div class="between"><b>待你同意的建議　'+adv.length+'</b><div class="row">'+btn('pass','略過','','plain')+btn('yes','同意所選','','pri')+'</div></div>'+adv.map(({m,i})=>'<label class="row line"><input type="checkbox" data-adv="'+i+'"><span>'+esc(m[4])+' <small>'+esc(m[2])+' '+esc(m[1])+'</small> '+link(m[6],'來源')+'</span></label>').join('')+'</div>':'';
+ $('suggest').innerHTML=adv.length?'<div class="advice"><div class="between"><b>待你同意的建議　'+adv.length+'</b><div class="row">'+btn('pass','略過','','plain')+btn('yes','同意所選','','pri')+'</div></div>'+adv.map(({m,i})=>'<label class="row line"><input type="checkbox" data-adv="'+i+'" data-aid="'+esc(m[0])+'"><span>'+esc(m[4])+' <small>'+esc(m[2])+' '+esc(m[1])+'</small> '+link(m[6],'來源')+'</span></label>').join('')+'</div>':'';
+ for(const el of root.querySelectorAll('[data-adv]'))el.checked=checked.has(el.dataset.aid);
+ const np=waiting().length,na=claimIds().length;
+ $('pendingCalls').innerHTML=!demo&&(np||na)?'<div class="between well"><span><b>'+[np?'待領取 '+np+' 包':'',na?'已同意 '+na+' 項建議':''].filter(Boolean).join('　')+'</b><small>一次複製以上項目的指令，開啟 Duet 後請貼上送出。</small></span>'+callButton('all','')+'</div>':'';
  $('filter').innerHTML=['全部','待回覆','未讀'].map(v=>btn('filter',v,v,filter===v?'pri':'plain')).join('');
  const wants=m=>['提問','缺件','異常'].includes(m[3])&&!m[8];
  timeline=timeline.filter(({m})=>filter==='全部'||(filter==='待回覆'?wants(m):unread(m))).sort((a,b)=>+wants(b.m)-+wants(a.m));
- $('flow').innerHTML=timeline.map(({m,i})=>{let j=+m[2]||0;return '<article class="msg"><div class="between"><div class="row">'+avatar(names[j]?j:0)+'<b>'+esc(names[j]||m[2])+'</b>'+tag(m[3],wants(m)?'amber':m[3]==='交付'?'green':'')+'</div><time>'+esc(m[1].slice(5,16))+'</time></div><p>'+esc(m[4])+'</p>'+link(m[6],'相關檔案')+(m[5]?'<div class="sub">'+esc(m[5])+'</div>':'')+(m[8]?'<div class="well">我的回覆　'+esc(m[8])+'</div>':'')+'<div class="row">'+(!m[8]&&m[3]!=='建議'?btn('reply','回覆',i):'')+(unread(m)?btn('read','標為已讀',i,'plain'):'')+'</div></article>'}).join('')||empty('目前沒有'+(filter==='全部'?'訊息':filter+'訊息'));
+ $('flow').innerHTML=timeline.map(({m,i})=>{let j=+m[2]||0;return '<article class="msg"><div class="between"><div class="row msgRole">'+avatar(names[j]?j:0)+'<b>'+esc(names[j]||m[2])+'</b>'+tag(m[3],wants(m)?'amber':m[3]==='交付'?'green':'')+(m[7]&&m[7]!==m[3]?tag(m[7]):'')+'</div><time>'+esc(String(m[1]).replace(/^\d{4}[-/]/,'').slice(0,11))+'</time></div><p>'+esc(m[4])+'</p>'+link(m[6],'相關檔案')+(m[5]?'<div class="sub">'+esc(m[5])+'</div>':'')+(m[8]?'<div class="well">我的回覆　'+esc(m[8])+'</div>':'')+'<div class="row">'+(!m[8]&&m[3]!=='建議'?btn('reply','回覆',i):'')+(unread(m)?btn('read','標為已讀',i,'plain'):'')+'</div></article>'}).join('')||empty('目前沒有'+(filter==='全部'?'訊息':filter+'訊息'));
  $('count').textContent=state.q.filter(v=>v[5]!=='測試完成').length+' 包';
  $('queue').innerHTML=state.q.map((v,i)=>v[5]==='測試完成'?'':'<div class="batch line"><span><b>'+esc(v[2])+'</b><small>'+esc(v[1])+' · '+esc(v[6]||'未指定領取者')+'</small></span><span class="sub">'+esc(v[3])+'</span><span>'+tag(v[5],v[5]==='已驗收'?'green':v[5]==='待驗收'?'amber':'')+'</span>'+btn('inspect','檢視任務包',i)+'</div>').reverse().join('')||empty('派工後，可在此查看領取與交付狀態。');
 }
-function contactBar(action,index){
- return '<div class="well">工作表不會自動喚醒 Duet。請複製交接內容，在主控對話貼上送出，再等候領取回報。<div class="tools">'+btn(action,'複製給主控',index,'pri')+'<a class="btn" target="_blank" rel="noopener noreferrer" href="https://claude.ai/duet">開啟 Duet 主控 ↗</a></div></div>';
+const canClaim=v=>v&&/^P[0-9a-f]{24}$/.test(v[0])&&v[5]==='待領取'&&!String(v[6]).trim();
+const waiting=()=>state.q.filter(canClaim);
+const claimIds=()=>state.m.filter(m=>m[3]==='建議'&&m[7]==='已同意'&&m[8]==='已同意'&&/^[\w.-]{1,100}$/.test(m[0])).map(m=>m[0]);
+const duetUrl='https://claude.ai/duet';
+const duetLink='<a class="btn" href="'+duetUrl+'" target="_blank" rel="noopener noreferrer">開啟主控 ↗</a>';
+function callButton(mode,idx,label='立即呼叫主控'){
+ return '<button type="button" class="pri" data-call="'+mode+'" data-idx="'+esc(idx)+'">'+icon(7,15)+' '+label+'</button>';
 }
+function contactBar(action,index){
+ const packageCall=action==='handoff',mode=packageCall?'one':'approved';
+ return '<div class="well callbox"><div class="tools">'+callButton(mode,index)+btn(action,'複製給主控',index,'plain')+btn('receipt','更新領取狀態',packageCall?state.q[index][0]:'','plain')+'</div><small class="calltip">立即呼叫會複製指令並開啟 Duet，請貼上送出。一般件可等 05 巡查。</small></div>';
+}
+function makeHandoff(mode,index){
+ if(!synced||!state.ready)throw Error('請先同步工作台，再呼叫主控。');
+ const only=mode==='one',approved=mode==='approved';
+ const packs=(only?[state.q[index]].filter(canClaim):approved?[]:waiting()).map(v=>v[0]);
+ const suggestions=approved?acceptedIds.filter(id=>claimIds().includes(id)):only?[]:claimIds();
+ if(!packs.length&&!suggestions.length)throw Error('沒有符合條件的待領取項目，請同步確認。');
+ const text=['工作台接單。請 00 主控現在到《工作進度表（雲端版）》核對以下 ID，只處理本人已確認、尚未接手的項目，每個 ID 只執行一次。'];
+ if(packs.length)text.push('「Agent 派工清單」A 欄 '+packs.join('、')+'。僅 K 為已核對的本人編輯信箱、F 為待領取且 G 空白才可接手，先將 F 設執行中、G 填 00 主控並重讀確認。讀取 E 欄資料夾的 00_派工說明.md，共用來源、依勾選節點分項交付。H 填成果網址，F 改待驗收。');
+ if(suggestions.length)text.push('「Agent 訊息中心」建議 ID '+suggestions.join('、')+'。僅 D 為建議且 H、I 皆為已同意才接手，將 H 改已接手，重讀核對。與任務包重複不得再做。');
+ text.push('先在「Agent 訊息中心」回報領取，再回報缺件或交付。每次新增 A 至 H 為唯一訊息 ID、台北時間、角色編號、類型、說明、關聯 ID、連結、狀態。勿外寄、發布、付款、覆寫原檔或更改甘特圖。有疑義先提問。');
+ return text.join('\n');
+}
+function wake(e,b){
+ if(!e.isTrusted||!active||!owner()||busy||demo||b.disabled)return;
+ let text;try{text=makeHandoff(b.dataset.call,b.dataset.idx)}catch(err){inform(err.message);return}
+ const bad=()=>{dialog('請複製後送出','<p>瀏覽器無法自動複製。請選取下方指令，貼到 Duet 主控並送出。</p><textarea id="manualCopy" readonly rows="7">'+esc(text)+'</textarea><div class="tools">'+duetLink+'</div>');$('manualCopy').select()};
+ b.disabled=true;setTimeout(()=>{b.disabled=false},3500);
+ // Reserve a blank tab while the user gesture is active. Send no work data through the URL.
+ let tab=null,task;
+ try{task=navigator.clipboard.writeText(text);tab=window.open('about:blank','_blank');if(tab)tab.opener=null}catch(e){if(tab)tab.close();bad();return}
+ task.then(()=>{
+   if(!tab||tab.closed){dialog('指令已複製','<p>瀏覽器擋下了新分頁。請開啟主控，貼上並送出。</p>'+duetLink);return}
+   tab.location.replace(duetUrl);
+   inform('已複製，請在 Duet 貼上送出。尚未確認領取。');
+ }).catch(()=>{if(tab&&!tab.closed)tab.close();bad()});
+}
+
 let acceptedIds=[];
 function inspect(i){
  let v=state.q[i],items,checks;
  try{items=JSON.parse(v[8]);checks=JSON.parse(v[9]||'{}')}catch(e){return inform('任務包資料格式有誤，請核對派工清單')}
- dialog(v[2],'<small>'+esc(v[0])+' · '+esc(v[1])+'</small><div class="tools">'+tag(v[5])+link(v[4],'開啟資料夾')+link(v[7],'查看成果')+(demo&&v[5]==='待領取'?btn('deliver','模擬領取及交稿',i):'')+'</div>'+items.map((t,j)=>'<div class="line"><b>#'+esc(t.step??'其他')+' '+esc(t.name)+'</b> '+tag(checks[j]?.state||'未驗收')+'<div class="sub">'+esc(checks[j]?.note||t.due||'')+'</div>'+(['已交付','待驗收','退修'].includes(v[5])?'<div class="tools">'+btn('accept','核可此項',i+'-'+j)+btn('reject','退修此項',i+'-'+j)+'</div>':'')+'</div>').join('')+'<div class="well">驗收只更新本任務包。甘特圖進度與結案狀態維持原樣。</div>'+(v[5]==='待領取'&&!demo?contactBar('handoff',i):''));
+ dialog(v[2],'<small>'+esc(v[0])+' · '+esc(v[1])+'</small><div class="tools">'+tag(v[5])+link(v[4],'開啟資料夾')+link(v[7],'查看成果')+(demo&&v[5]==='待領取'?btn('deliver','模擬領取及交稿',i):'')+'</div>'+(canClaim(v)&&!demo?contactBar('handoff',i):'')+items.map((t,j)=>'<div class="line"><b>#'+esc(t.step??'其他')+' '+esc(t.name)+'</b> '+tag(checks[j]?.state||'未驗收')+'<div class="sub">'+esc(checks[j]?.note||t.due||'')+'</div>'+(['已交付','待驗收','退修'].includes(v[5])?'<div class="tools">'+btn('accept','核可此項',i+'-'+j)+btn('reject','退修此項',i+'-'+j)+'</div>':'')+'</div>').join('')+'<div class="well">驗收只更新本任務包。甘特圖進度與結案狀態維持原樣。</div>');
 }
 function manifest(){
  const r=resources(),list=selected();
@@ -13539,7 +13579,7 @@ async function transact(action,data={},complete){
   if(!v?.ok)throw Error(v?.err==='bad_op'?'目前的 Apps Script 尚未加入第四頁。可先編輯草稿、下載派工說明。':V.errText(v));
   if(!Array.isArray(v.q)||!Array.isArray(v.m))throw Error('回傳資料格式不符');
   state=v;synced=true;showInbox();
-  $('connection').textContent=demo?'離線試用 · 範例資料':v.ready?'上次同步 '+new Date().toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'}):'尚未建立派工表';
+  $('connection').textContent=demo?'離線試用 · 範例資料':v.ready?'上次同步 '+new Date().toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'尚未建立派工表';
   $('init').hidden=v.ready;status('');
   if(complete)complete();
  }catch(e){
@@ -13626,7 +13666,7 @@ async function send(){
 const handle=(a,x)=>{
  const i=Number(x),m=state.m[i],v=state.q[i];
  switch(a){
- case 'sync':return transact('list');
+ case 'sync':return forceRefresh();
  case 'init':return transact('init');
  case 'close':if(!busy&&!writing)close();break;
  case 'jump':$(x).scrollIntoView({behavior:'smooth'});break;
@@ -13643,8 +13683,9 @@ const handle=(a,x)=>{
  case 'reply':dialog('回覆 '+names[+m[2]],'<p class="pre">'+esc(m[4])+'</p><textarea aria-label="回覆內容" rows="4" maxlength="8000" id="answer"></textarea><div class="actions">'+btn('answer','寫入訊息中心',i,'pri')+'</div>');break;
  case 'answer':if(!$('answer').value.trim())return inform('請填寫回覆');return transact('reply',{id:m[0],value:$('answer').value},close);
  case 'inspect':inspect(i);break;
- case 'notifyApproved':return copy('請從《工作進度表（雲端版）》的「Agent 訊息中心」核對建議 ID '+acceptedIds.join('、')+'。只處理 H、I 欄都是「已同意」且尚未接手的項目，先將 H 標為已接手，避免重做。有疑義或需對外寄送請先提問。完成後新增回報列，勿改動甘特圖或原始資料。');
- case 'handoff':if(v[5]!=='待領取')return inform('請同步後確認領取狀態');return copy('請主控從《工作進度表（雲端版）》的「Agent 派工清單」用 A 欄找到 '+v[0]+'。只在 F 欄為待領取、G 空白且未曾接手時填入 F 執行中、G 00 主控，重讀確認後執行一次。先讀 E 欄資料夾中的 00_派工說明.md，限勾選節點，共用來源，逐項交付。遇到缺件先提問，不外寄、不覆蓋原檔、不改原任務與甘特圖。成果放到同一任務包，H 填成果網址，F 改為待驗收。請在「Agent 訊息中心」逐項新增一列，A 到 H 依序填唯一訊息 ID、台北時間、角色編號、提問或交付、節點與說明、任務包 ID、連結、處理狀態，I、J 留給我回覆。\n'+v[4]);
+ case 'notifyApproved':return copy(makeHandoff('approved',0));
+ case 'handoff':return copy(makeHandoff('one',i));
+ case 'receipt':close();return forceRefresh(x);
  case 'deliver':if(demo){v[5]='待驗收';v[6]='00 主控';showInbox();inspect(i)}break;
  case 'accept':case 'reject':{
   let [b,j]=x.split('-'),q=state.q[b];
@@ -13705,9 +13746,10 @@ dialog{background:var(--card);color:inherit;max-height:87dvh;width:min(590px,94v
 @container(max-width:710px){.cols{display:flex;flex-direction:column}.cols>.panel{scroll-margin-top:54px;padding:13px}.role{gap:4px;padding:8px 5px;font-size:12px}.role .av{display:none}.role small{font-size:10px}.role .badge{padding:1px 3px}#team{gap:5px}.mobile{display:flex;justify-content:space-around;position:sticky;top:0;background:var(--card);padding:5px 0;z-index:2;margin-bottom:8px;border-bottom:1px solid var(--edge)}.advice,.batch{display:flex;flex-wrap:wrap;gap:5px}.advice label{min-width:100%}.batch>span:first-child{width:100%}.batch>span:nth-child(2){flex:1}.batch .sub{display:none}#notice{bottom:105px}#tasks{max-height:300px}.tags{gap:5px}.tools button{font-size:12px;padding:6px}.tools{gap:5px}#banner b{font-size:13px}#banner{gap:2px}#banner button{padding:4px}input,textarea,select{font-size:16px}.hd h2{font-size:16px}.advice{padding:9px 10px}.role .badge{font-size:10px}}
 dialog:has(.overview){width:min(980px,94vw)}.overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:10px}.overview .pad{margin:0;background:var(--pale)}.overview .pre{max-height:220px;overflow:auto}
 @container(max-width:460px){#banner b{flex-basis:100%}#banner{justify-content:flex-start}.mobile button{padding-inline:3px}}
+#pendingCalls .between,.msgRole{flex-wrap:wrap}#pendingCalls small,.calltip{display:block;margin-top:4px}#pendingCalls button{flex:none}.msgRole .badge{white-space:normal}.msg time{flex:none}.callbox .tools{margin-top:0}
 </style><div id="app">
  <div id="banner"><b>我的派工工作台</b><span id="connection"></span><button data-do="overview" class="plain">全部指示</button><button id="init" data-do="init" hidden>建立兩張索引表</button><button data-do="sync" class="plain">↻ 同步回報</button></div>
- <div id="sync"></div><div id="team"></div><div id="suggest"></div>
+ <div id="sync"></div><div id="team"></div><div id="pendingCalls"></div><div id="suggest"></div>
  <div class="mobile"><button class="plain" data-do="jump" data-x="left">選任務</button><button class="plain" data-do="jump" data-x="editor">打包</button><button class="plain" data-do="jump" data-x="right">訊息</button><button class="plain" data-do="jump" data-x="batches">成果</button></div>
  <div class="cols"><section class="panel" id="left"><div class="between hd"><h2 class="row">${icon(6)}專案與子任務</h2><small id="number"></small></div>
  <input type="search" id="search" placeholder="搜尋專案名稱或類別" aria-label="搜尋專案"><select id="proj" aria-label="選擇單一專案"></select><div class="between"><small>同一專案可複選</small><button data-do="clear" class="plain">取消勾選</button></div><div id="tasks"></div></section>
@@ -13723,12 +13765,12 @@ dialog:has(.overview){width:min(980px,94vw)}.overview{display:grid;grid-template
  <div class="tags" id="attach"></div><div class="row"><button data-do="templates">＋ 範本庫</button><button data-do="link">＋ 雲端連結</button><button class="plain" data-do="reset">清空</button></div>
  <details id="refs"></details><label class="row sub">交付期限（選填）<input style="flex:1" id="due" type="date"></label>
  <div class="end row"><button class="pri" id="go" data-do="preview">預覽並派工　→</button></div></div></section>
- <section class="panel" id="right"><div class="between hd"><h2 class="row">${icon(8)}全角色訊息</h2><small>工作表回報</small></div><div class="row" id="filter"></div><div id="flow"></div></section></div>
+ <section class="panel" id="right"><div class="between hd"><h2 class="row">${icon(8)}全角色訊息</h2><button class="plain" data-do="sync" title="重新整理所有角色的工作表回報">↻ 更新全部</button></div><div class="row" id="filter"></div><div id="flow"></div></section></div>
  <section class="panel pad" id="batches"><div class="between"><h2>任務包與成果</h2><small id="count"></small></div><div id="queue"></div></section>
  <div class="muted">${demo?'離線測試 · 所有任務與訊息均為示例，重新載入即重設。':'僅顯示 Agent 寫入工作表的回報。草稿暫存在此裝置，原任務的時程、進度與結案狀態不會變更。'}</div></div>
  <dialog id="dlg"><div class="bar"><h2 id="title"></h2><button data-do="close" aria-label="關閉">✕</button></div><div id="body"></div><div id="warn" role="status"></div></dialog><div id="notice" role="status"></div>`;
  initialized=true;
- root.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(b&&!busy){e.stopPropagation();Promise.resolve().then(()=>handle(b.dataset.do,b.dataset.x)).catch(err=>inform(err.message))}});
+ root.addEventListener('click',e=>{const call=e.target.closest('[data-call]');if(call){e.stopPropagation();wake(e,call);return}const b=e.target.closest('[data-do]');if(b&&!busy){e.stopPropagation();Promise.resolve().then(()=>handle(b.dataset.do,b.dataset.x)).catch(err=>inform(err.message))}});
  root.addEventListener('change',e=>{let i=e.target.dataset.task;if(i!=null){let k=taskKey(pr.tasks[+i]);d.tasks=e.target.checked?[...new Set(d.tasks.concat(k))]:d.tasks.filter(x=>x!==k);touch();summary()}});
  $('raw').oninput=changedRaw;$('clean').oninput=()=>{d.clean=$('clean').value;touch()};$('due').onchange=()=>{d.due=$('due').value;touch()};
  $('search').oninput=()=>{options();let s=$('search').value.trim().toLowerCase();let i=projects.findIndex(p=>(p.name+p.cat).toLowerCase().includes(s));if(s&&i>=0&&pr!==projects[i]){options(i);switchProject(i)}$('number').textContent=i<0?'無相符專案':(pr?.tasks.length||0)+' 項'};
@@ -13743,7 +13785,7 @@ dialog:has(.overview){width:min(980px,94vw)}.overview{display:grid;grid-template
 function attach(parent){
  if(!owner()||!parent){if(initialized){stopMic();close()}host.remove();active=false;return}
  if(!initialized)init();if(parent!==host.parentNode)parent.appendChild(host);
- if(!active){active=true;projectList();transact('list')}
+ if(!active){active=true;filter='全部';projectList();transact('list')}
 }
 window.WMAgent={
  ownsDrop(e){return active&&!!e.composedPath?.().includes($('drop'))},
@@ -13753,21 +13795,43 @@ window.WMAgent={
  mobile(slot){attach(slot)}
 };
 // 只在工作台可見時讀取兩張索引。沒有信箱或專案巡查，沒有新增排程。
+function forceRefresh(id=''){
+ if(!active||!owner()||busy||$('dlg').open)return;
+ filter='全部';
+ return transact('list',{},()=>{
+   $('flow').scrollTop=0;
+   const i=state.q.findIndex(v=>v[0]===id);
+   if(id&&i>=0)inspect(i);
+   else if(state.ready)inform('已更新全角色訊息與任務包狀態');
+ });
+}
+document.addEventListener('click',e=>{
+ if(active&&e.target.closest?.('#dashTabs button.on[data-v="agent"],#v19m button.on[data-pg="agent"]'))forceRefresh();
+},true);
 async function refreshReports(){
- if(demo||!active||!owner()||!synced||!state.ready||document.hidden||busy||writing||refreshing||$('dlg').open||root.querySelector('[data-adv]:checked'))return;
+ if(demo||!active||!owner()||!synced||!state.ready||document.hidden||busy||writing||refreshing||$('dlg').open)return;
  const old=state;
  refreshing=true;
  try{
   const next=await V.api('agent4',{action:'list'});
-  if(old!==state||!active||busy||writing||$('dlg').open||root.querySelector('[data-adv]:checked'))return;
+  if(old!==state||!active||busy||writing||$('dlg').open)return;
   if(!next?.ok||!Array.isArray(next.m)||!Array.isArray(next.q))throw Error('未讀取到回報');
   if(JSON.stringify(next)!==JSON.stringify(state)){
    const scroll=$('flow').scrollTop;state=next;showInbox();$('flow').scrollTop=scroll;
   }
-  $('connection').textContent='上次同步 '+new Date().toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit'});
+  $('connection').textContent='上次同步 '+new Date().toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
  }catch(e){if(active&&!busy)$('connection').textContent='同步失敗，顯示上次結果'}finally{refreshing=false}
 }
-if(!demo){setInterval(refreshReports,60000);window.addEventListener('focus',refreshReports)}
+if(!demo){
+ setInterval(refreshReports,60000);
+ const resume=()=>{
+  if(!active||document.hidden||busy||writing)return;
+  const receipt=$('dlg').open&&$('body').querySelector('.callbox [data-do=receipt]');
+  if(receipt){close();forceRefresh(receipt.dataset.x)}else refreshReports();
+ };
+ window.addEventListener('focus',resume);
+ document.addEventListener('visibilitychange',resume);
+}
 W.on(k=>{if(k==='data'&&active)setTimeout(()=>{if(active&&!busy&&!writing)projectList()},0)});
 })();
 
