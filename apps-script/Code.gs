@@ -1714,7 +1714,7 @@ function skillIn_() {
         var fid = folderPath9_([L9.ROOT, 'Skill庫', safeName9_(a[1] || '其他')]);
         var f = fileInfo9_(upload9_(fid, safeName9_(a[2]) + '_' + ymd9_() + '.md', 'text/markdown', Utilities.newBlob(a.slice(3).join(''), 'text/markdown').getBytes()), fid);
         var o = { '雲端檔案': f.url, '檔案資訊': JSON.stringify(f), '雲端備份日期': now9_().slice(0, 10), 'AI 帳號更新日期': now9_().slice(0, 10) };
-        Object.keys(o).forEach(function (k) { setText9_(T.sh, r + 1, T.col[k] + 1, o[k]); });
+        Object.keys(o).forEach(function (k) { setText9_(T.sh, r + 1, T.col[k9_(k)] + 1, o[k]); });
       }
       sh.deleteRow(2);
     }
