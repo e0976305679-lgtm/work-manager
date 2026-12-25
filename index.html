@@ -13743,9 +13743,10 @@ function makeHandoff(mode,index){
  const suggestions=approved?acceptedIds.filter(id=>claimIds().includes(id)):only?[]:claimIds();
  if(!packs.length&&!suggestions.length)throw Error('沒有符合條件的待領取項目，請同步確認。');
  const text=['工作台接單。請 00 主控現在到《工作進度表（雲端版）》核對以下 ID，只處理本人已確認、尚未接手的項目，每個 ID 只執行一次。'];
- if(packs.length)text.push('「Agent 派工清單」A 欄 '+packs.join('、')+'。僅 K 為已核對的本人編輯信箱、F 為待領取且 G 空白才可接手，先將 F 設執行中、G 填 00 主控並重讀確認。讀取 E 欄資料夾的 00_派工說明.md，共用來源、依勾選節點分項交付。H 填成果網址，F 改待驗收。');
- if(suggestions.length)text.push('「Agent 訊息中心」建議 ID '+suggestions.join('、')+'。僅 D 為建議且 H、I 皆為已同意才接手，將 H 改已接手，重讀核對。與任務包重複不得再做。');
- text.push('先在「Agent 訊息中心」回報領取，再回報缺件或交付。每次新增 A 至 H 為唯一訊息 ID、台北時間、角色編號、類型、說明、關聯 ID、連結、狀態。只備稿、核對。勿寄信、送審、上架、操作後台、付款、覆寫原檔或更改甘特圖。有疑義先提問。');
+ const nt=state.nt;
+ if(packs.length)text.push(nt?'〈Agent 協作〉列別「派工」、B 欄 '+packs.join('、')+'。僅 M 為已核對的本人編輯信箱、I 為待領取且 J 空白才可接手，先將 I 設執行中、J 填 00 主控並重讀確認。讀取 H 欄資料夾的 00_派工說明.md，共用來源、依勾選節點分項交付。K 填成果網址，I 改待驗收。':'「Agent 派工清單」A 欄 '+packs.join('、')+'。僅 K 為已核對的本人編輯信箱、F 為待領取且 G 空白才可接手，先將 F 設執行中、G 填 00 主控並重讀確認。讀取 E 欄資料夾的 00_派工說明.md，共用來源、依勾選節點分項交付。H 填成果網址，F 改待驗收。');
+ if(suggestions.length)text.push(nt?'〈Agent 協作〉列別「訊息」建議 ID '+suggestions.join('、')+'。僅 E 為建議且 I、K 皆為已同意才接手，將 I 改已接手，重讀核對。與任務包重複不得再做。':'「Agent 訊息中心」建議 ID '+suggestions.join('、')+'。僅 D 為建議且 H、I 皆為已同意才接手，將 H 改已接手，重讀核對。與任務包重複不得再做。');
+ text.push((nt?'先在〈Agent 協作〉回報領取，再回報缺件或交付。每次新增一列：A 訊息、B 唯一訊息 ID、C 台北時間、E 類型、F 說明、G 關聯 ID、H 連結、I 狀態、J 角色編號。':'先在「Agent 訊息中心」回報領取，再回報缺件或交付。每次新增 A 至 H 為唯一訊息 ID、台北時間、角色編號、類型、說明、關聯 ID、連結、狀態。')+'只備稿、核對。勿寄信、送審、上架、操作後台、付款、覆寫原檔或更改甘特圖。有疑義先提問。');
  return text.join('\n');
 }
 function wake(e,b){
@@ -13802,7 +13803,7 @@ function manifest(){
   '## 查找依據\n工作管理系統 → 資料庫 → '+pr.cat+'，只讀以上步驟的 SOP、掛載範本和技能。共用資料只讀一次。查商品生效日，範本只取格式。'+(r.templates.length?'\n範本　'+r.templates.map(z=>[z.id,z.name].join(' ')).join('、'):'')+(r.skills.length?'\n技能　'+r.skills.join('、'):''),
   sources().length?'## 附件與連結\n'+sources().map(x=>x.title).join('\n'):'',
   '## 限制與交付\n只做已選節點。等待中只備稿。寄送、送審、發布、後台操作與結案由本人處理。即使 SOP 有這些步驟也不可執行。不改甘特圖、不覆蓋原檔。逐項核對數字、日期與格式，成果存回同一資料夾，依任務包 ID 回報各項成果和缺件。',
-  names.map((name,i)=>{const v=version(i).at(-1);return v?'0'+i+' '+name+' 指示見 Agent 訊息中心 '+v[0]:''}).filter(Boolean).join('\n'),
+  names.map((name,i)=>{const v=version(i).at(-1);return v?'0'+i+' '+name+' 指示見 '+(state.nt?'Agent 協作':'Agent 訊息中心')+' '+v[0]:''}).filter(Boolean).join('\n'),
   ...audit
  ].filter(Boolean).join('\n\n');
 }

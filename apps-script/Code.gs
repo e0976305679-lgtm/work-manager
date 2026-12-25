@@ -2041,7 +2041,7 @@ function ag4Str_(v,n){
 function ag4View_(){
   var q=ag4Table_('q',false),m=ag4Table_('m',false);
   var links=(PropertiesService.getScriptProperties().getProperty('AG4_CHANNELS')||'').split(',');
-  return {ok:true,channels:[''].concat(links.slice(0,5)),ready:!!(q.sh&&m.sh),q:q.rows.map(function(r){return r.v.slice(0,10)}),m:m.rows.map(function(r){return r.v})};
+  return {ok:true,nt:newTabs_(),channels:[''].concat(links.slice(0,5)),ready:!!(q.sh&&m.sh),q:q.rows.map(function(r){return r.v.slice(0,10)}),m:m.rows.map(function(r){return r.v})};
 }
 function ag4Find_(t,id){
   var r=t.rows.filter(function(r){return r.v[0]===id;})[0];
