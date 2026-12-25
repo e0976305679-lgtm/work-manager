@@ -545,6 +545,8 @@ html[data-theme] button.oc-on,html[data-theme] button.oc-on:hover{background:var
 html[data-theme] button.oc-on::before{content:'✓ ';color:var(--ink);font-weight:700;}
 html[data-theme] .tgl{background:transparent;border:1px solid var(--border2);color:var(--text2);transition:background-color .2s,border-color .2s,color .2s;}
 html[data-theme] .tgl.on{background:var(--tab);border-color:var(--tc);color:var(--text);}
+html[data-theme] .calnav button.tgl{background:transparent;border:1px solid var(--border2);color:var(--text2);padding:7px 14px;font:inherit;font-size:13px;}
+html[data-theme] .calnav button.tgl.on{background:var(--tab);border-color:var(--tc);color:var(--text);}
 html[data-theme] .dtab{border-color:var(--border2);background:var(--surface);color:var(--text2);}
 html[data-theme] .dtab.on,html[data-theme] .dtab.on:hover{border-color:var(--tc);font-weight:700;}
 html[data-theme] .chip{background:#fff;border:1px solid var(--border);border-radius:999px;transition:background-color .2s,border-color .2s,box-shadow .2s;}

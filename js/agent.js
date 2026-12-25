@@ -40,17 +40,37 @@ async function switchProject(i){
 }
 function projectList(){
  const key=pr?.key;
- projects=window.V17F.instances().map(p=>({...p,tasks:p.tasks.filter(t=>t.stp!==99&&!window.isSkipRow?.(t))})).filter(p=>p.tasks.length);
- if(demo)projects.sort((a,b)=>a.name.localeCompare(b.name,'en'));
+ projects=window.V17F.instances().map(p=>({...p,tasks:p.tasks.filter(t=>t.stp!==99&&!window.isSkipRow?.(t))})).map(p=>({...p,light:lightOf(p.tasks)})).filter(p=>p.light);
+ projects.sort((a,b)=>a.light.k-b.light.k||a.light.due.localeCompare(b.light.due)||a.name.localeCompare(b.name,'zh-Hant'));
  let idx=Math.max(0,key?projects.findIndex(p=>p.key===key):projects.findIndex(p=>p.tasks.some(t=>!stopped(t)&&division(p.cat,t.stp,t.nf).ai)));
  options(idx);
  if(pr&&projects[idx]?.key===key){pr=projects[idx];drawTasks();summary();return}
  switchProject(idx);
 }
-function options(idx=projects.indexOf(pr)){
- const s=$('search').value.trim().toLowerCase();
- $('proj').innerHTML=projects.map((p,i)=>!s||i===idx||(p.name+p.cat).toLowerCase().includes(s)?'<option value="'+i+'" '+(i===idx?'selected':'')+'>'+esc(p.name)+'</option>':'').join('');
+/* 專案燈號：紅＝有逾期、黃＝前後 7 天內有還沒完成的到期、綠＝其餘未完成、灰＝未完成的全部暫停；全部完成的回傳 null（不列出） */
+const lights=[['red','逾期'],['yellow','7 天內'],['green','正常'],['gray','暫停']];
+function lightOf(tasks){
+ const open=tasks.filter(t=>!['已完成','已結案'].includes(t.st)&&!(+t.g>=100));
+ if(!open.length)return null;
+ const live=open.filter(t=>t.st!=='暫停'),late=live.filter(t=>t.st==='逾期'),n=new Date();n.setDate(n.getDate()+7);
+ const lim=[n.getFullYear(),String(n.getMonth()+1).padStart(2,'0'),String(n.getDate()).padStart(2,'0')].join('-');
+ const due=(late.length?late:live).map(t=>t.e).filter(Boolean).sort()[0]||'9999';
+ return {k:!live.length?3:late.length?0:due<=lim?1:2,due,late:late.length};
 }
+const lightTag=p=>'<i class="dot '+lights[p.light.k][0]+'"></i>';
+function lightText(p){
+ const l=p.light,day=l.due==='9999'?'':+l.due.slice(5,7)+'/'+ +l.due.slice(8,10);
+ return l.k===3?'暫停':l.k===0?'逾期 '+l.late+' 項'+(day?' · '+day:''):(day?day+' 到期':'未排日期');
+}
+let menuOn=false;
+function options(idx=projects.indexOf(pr)){
+ const s=$('search').value.trim().toLowerCase(),p=projects[idx];
+ $('proj').innerHTML=p?lightTag(p)+'<span>'+esc(p.name)+'<small>'+lightText(p)+'</small></span>':'<span>目前沒有進行中的專案</span>';
+ const hit=projects.map((p,i)=>!s||(p.name+p.cat).toLowerCase().includes(s)?'<button type="button" role="option" aria-selected="'+(i===idx)+'" data-proj="'+i+'">'+lightTag(p)+'<span>'+esc(p.name)+'<small>'+lightText(p)+'</small></span></button>':'').join('');
+ $('projMenu').innerHTML=hit||empty('沒有符合的專案');
+}
+function menu(on){menuOn=on;$('projMenu').hidden=!on;$('proj').setAttribute('aria-expanded',on);if(on)$('projMenu').querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'})}
+function pickProject(i){$('search').value='';options(i);menu(false);if(projects[i]!==pr)switchProject(i);$('number').textContent=(projects[i]?.tasks.length||0)+' 項'}
 // 兩欄分工表。左欄描述可交付文件，右欄保留由人操作的工作。
 const aiName='AI Agent 協作',humanName='人類自行執行';
 const divideRules=[
@@ -222,9 +242,40 @@ function roleText(i){return version(i).at(-1)?.[4]||initial[i]}
 function allRoles(){
  dialog('角色指示總覽','<div class="well">並排檢查主控與五個角色的派工指示。未儲存過的內容標為建議。Duet 頻道的實際指令需另行核對。</div><div class="overview">'+names.map((n,i)=>'<section class="panel pad"><div class="between"><b>0'+i+' '+n+'</b>'+btn('role','編輯',i,'plain')+'</div><small>'+(version(i).length?'平台 v'+version(i).length:'初始建議')+'</small><p class="pre">'+esc(roleText(i))+'</p></section>').join('')+'</div>');
 }
+const roleTools=i=>(version(i).length?btn('lastRole','載入上一版',i):'')+btn('copyRole','複製指示')+(demo?'':'<a class="btn" target="_blank" rel="noopener noreferrer" href="https://claude.ai/duet/'+channel(i)+'">開啟 Duet ↗</a>');
 function roleDialog(i){
- let versions=version(i);
- dialog('0'+i+'　'+names[i],'<div class="well">此處保存平台派工用的角色指示。初始建議依既有分工整理，未讀取或覆寫 Duet 頻道。新版本只套用到下次派工。</div><textarea aria-label="角色指示" id="roleText" maxlength="8000" rows="7">'+esc(roleText(i))+'</textarea><div class="tools">'+(versions.length?btn('lastRole','載入上一版',i):'')+btn('copyRole','複製指示')+(demo?'':'<a class="btn" target="_blank" rel="noopener noreferrer" href="https://claude.ai/duet/'+channel(i)+'">開啟 Duet ↗</a>')+'</div><div class="actions">'+btn('roleSave','保存平台版',i,'pri')+'</div>');
+ if(peekDirty())return inform('「'+names[peek.i]+'」的指示還沒保存');
+ peekClose(true);
+ dialog('0'+i+'　'+names[i],'<div class="well">此處保存平台派工用的角色指示。初始建議依既有分工整理，未讀取或覆寫 Duet 頻道。新版本只套用到下次派工。</div><textarea aria-label="角色指示" id="roleText" maxlength="8000" rows="7">'+esc(roleText(i))+'</textarea><div class="tools">'+roleTools(i)+'</div><div class="actions">'+btn('roleSave','保存平台版',i,'pri')+'</div>');
+}
+/* 滑鼠停在角色卡：直接浮出完整指示，可看可改。觸控與鍵盤維持點開視窗 */
+let peek=null,peekTimer;
+const peekDirty=()=>!!peek&&$('roleText')?.value!==peek.text;
+function peekOpen(i){
+ if(peek?.i===i||peekDirty()||busy||$('dlg').open)return;
+ const card=$('team').children[i];if(!card)return;
+ peekClose();
+ const el=document.createElement('section'),n=version(i).length;el.id='peek';el.setAttribute('aria-label',names[i]+'的角色指示');
+ el.innerHTML='<div class="between"><b>0'+i+'　'+names[i]+'</b><small id="peekNote">'+(n?'平台 v'+n:'初始建議，尚未保存')+'</small></div><textarea aria-label="角色指示" id="roleText" maxlength="8000" rows="8">'+esc(roleText(i))+'</textarea><div class="tools">'+roleTools(i)+'<button type="button" class="plain" id="peekDrop" hidden>放棄修改</button><div class="actions">'+btn('roleSave','保存平台版',i,'pri')+'</div></div>';
+ $('app').append(el);
+ peek={i,el,text:$('roleText').value};card.classList.add('on');
+ const a=$('app').getBoundingClientRect(),c=card.getBoundingClientRect();
+ el.style.top=c.bottom-a.top+5+'px';el.style.left=Math.max(0,Math.min(c.left-a.left,a.width-el.offsetWidth))+'px';
+ const paint=()=>{const dirty=peekDirty();$('peekDrop').hidden=!dirty;$('peekNote').textContent=dirty?'已修改，還沒保存':n?'平台 v'+n:'初始建議，尚未保存'};
+ peek.paint=paint;$('roleText').oninput=paint;$('peekDrop').onclick=()=>peekClose(true);
+ el.onpointerenter=()=>clearTimeout(peekTimer);el.onpointerleave=peekLeave;
+ el.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();if(peekDirty())inform('還沒保存，請按「保存平台版」或「放棄修改」');else peekClose()}};
+}
+function peekClose(force){
+ clearTimeout(peekTimer);if(!peek||(!force&&peekDirty()))return;
+ peek.el.remove();peek=null;for(const c of $('team').children)c.classList.remove('on');
+}
+function peekLeave(){clearTimeout(peekTimer);peekTimer=setTimeout(()=>{if(peek&&root.activeElement!==$('roleText'))peekClose()},280)}
+function peekWatch(){
+ const t=$('team');
+ t.addEventListener('pointerover',e=>{if(e.pointerType!=='mouse')return;const c=e.target.closest('.role');if(!c)return;clearTimeout(peekTimer);const i=+c.dataset.x;peekTimer=setTimeout(()=>peekOpen(i),200)});
+ t.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')peekLeave()});
+ t.addEventListener('click',e=>{const c=e.target.closest('.role');if(!c||e.pointerType!=='mouse'||!e.detail)return;e.stopPropagation();if(peekDirty()&&peek.i!==+c.dataset.x)return inform('「'+names[peek.i]+'」的指示還沒保存');peekOpen(+c.dataset.x);if(peek)$('roleText').focus()});
 }
 function showInbox(){
  const checked=new Set([...root.querySelectorAll('[data-adv]:checked')].map(el=>el.dataset.aid));
@@ -232,7 +283,7 @@ function showInbox(){
  let adv=timeline.filter(({m})=>m[3]==='建議'&&['','待確認'].includes(m[7]));
  let unread=m=>!readIds.has(m[0])&&!m[8]&&!['已同意','略過'].includes(m[7]);
  $('team').innerHTML=names.map((n,i)=>{let count=timeline.filter(({m})=>+m[2]===i&&unread(m)).length;
- return btn('role',avatar(i)+'<span>0'+i+' '+n+'<small>'+(version(i).length?'平台 v'+version(i).length:'角色指示')+'　›</small></span>'+(count?tag(count):''),i,'role')}).join('');
+ return btn('role',avatar(i)+'<span>0'+i+' '+n+'<small>'+(version(i).length?'平台 v'+version(i).length:'角色指示')+'　›</small></span>'+(count?tag(count):''),i,'role'+(peek?.i===i?' on':''))}).join('');
  $('suggest').innerHTML=adv.length?'<div class="advice"><div class="between"><b>待你同意的建議　'+adv.length+'</b><div class="row">'+btn('pass','略過','','plain')+btn('yes','同意所選','','pri')+'</div></div>'+adv.map(({m,i})=>'<label class="row line"><input type="checkbox" data-adv="'+i+'" data-aid="'+esc(m[0])+'"><span>'+esc(m[4])+' <small>'+esc(m[2])+' '+esc(m[1])+'</small> '+link(m[6],'來源')+'</span></label>').join('')+'</div>':'';
  for(const el of root.querySelectorAll('[data-adv]'))el.checked=checked.has(el.dataset.aid);
  const np=waiting().length,na=claimIds().length;
@@ -439,9 +490,9 @@ const handle=(a,x)=>{
  case 'jump':$(x).scrollIntoView({behavior:'smooth'});break;
  case 'role':roleDialog(i);break;
  case 'overview':allRoles();break;
- case 'lastRole':$('roleText').value=version(i).at(-2)?.[4]||initial[i];break;
+ case 'lastRole':$('roleText').value=version(i).at(-2)?.[4]||initial[i];peek?.paint();break;
  case 'copyRole':return copy($('roleText').value);
- case 'roleSave':if(!$('roleText').value.trim())return inform('請保留角色指示');return transact('role',{role:'0'+i,base:version(i).at(-1)?.[0]||'',value:$('roleText').value},()=>{close();inform('已保存平台指示，尚未寫入 Duet 頻道')});
+ case 'roleSave':if(!$('roleText').value.trim())return inform('請保留角色指示');return transact('role',{role:'0'+i,base:version(i).at(-1)?.[0]||'',value:$('roleText').value},()=>{close();peekClose(true);inform('已保存平台指示，尚未寫入 Duet 頻道')});
  case 'pass':case 'yes':{
   let ids=[...root.querySelectorAll('[data-adv]:checked')].map(el=>state.m[el.dataset.adv][0]);if(!ids.length)return inform('請先勾選建議');
   return transact('decision',{ids,result:a==='pass'?'略過':'已同意'},()=>{if(a==='yes'&&!demo){acceptedIds=ids;dialog('已同意 '+ids.length+' 項建議',contactBar('notifyApproved',0))}else inform(a==='pass'?'已略過':'已寫入同意決定，等待 Agent 讀取')})}
@@ -506,7 +557,11 @@ svg{vertical-align:middle;flex-shrink:0}#suggest{margin:8px 0 13px}.advice{paddi
 .cols>.panel{display:flex;flex-direction:column;padding:14px 15px}.hd{padding-bottom:11px;margin-bottom:11px;border-bottom:1px solid var(--edge)}.hd svg{color:var(--a)}
 #tasks,#flow{overflow:auto;scrollbar-width:thin;max-height:410px;margin:6px -4px 0;padding:0 4px}#flow{max-height:489px}
 .pick{display:flex;gap:9px;align-items:flex-start;border-radius:9px;padding:10px 8px;margin:4px 0;border:1px solid transparent;overflow-wrap:anywhere}.pick span:first-of-type{flex:1}.pick input{margin-top:3px}.pick small{display:block;margin-top:3px}.pick:has(:checked){background:var(--pale);border-color:color-mix(in srgb,var(--a) 36%,var(--edge))}
-#proj{margin:7px 0 3px}.pack{display:flex;flex-direction:column;gap:9px;flex:1}#drop{padding:10px 7px;border:1px dashed var(--edge);display:flex;align-items:center;justify-content:center;gap:8px;width:100%;border-radius:8px;background:var(--pale)}#drop.over{outline:2px dashed var(--a)}.end{margin-top:auto}.end .pri{flex:1;font-size:15px;padding:10px}.pad{padding:12px 15px;margin-top:13px}.muted{font-size:12px;color:var(--dim);padding:7px 0}.msg{padding:13px 0;border-bottom:1px solid var(--edge)}.msg .av{width:29px;height:29px;border-radius:50%}.msg p,.pre{margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}.msg p{font-size:14px}.msg time{font-size:11px;color:var(--dim)}.empty{text-align:center;padding:26px 4px;color:var(--dim);font-size:13px}.line{padding:9px 0;border-bottom:1px solid var(--edge);overflow-wrap:anywhere}.line:last-child,.msg:last-child{border:0}.batch{display:grid;grid-template-columns:2fr 1.7fr 100px 96px;align-items:center;gap:12px}.batch small{display:block}.actions{justify-content:flex-end;display:flex;gap:6px;flex-wrap:wrap;margin-top:13px}.well{background:var(--pale);font-size:13px;line-height:1.6;padding:10px;border-radius:8px;margin:8px 0;overflow-wrap:anywhere}.err{background:#f9e5df;color:#913527}a{color:var(--a)}summary{font-size:13px;font-weight:600;color:var(--a)}#banner{display:flex;gap:6px;align-items:center;justify-content:flex-end;font-size:12px;flex-wrap:wrap;color:var(--dim)}#banner b{margin-right:auto;font-size:15px;color:var(--a)}#sync:empty{display:none}#save{font-size:11px}#flow .row{flex-wrap:wrap}
+.projBox{position:relative;margin:7px 0 3px}#proj{width:100%;justify-content:flex-start;text-align:left;font-weight:400;font-size:14px;color:inherit;padding:7px 30px 7px 10px;gap:9px}#proj::after{content:"";position:absolute;right:13px;top:50%;width:7px;height:7px;border:solid var(--a);border-width:0 2px 2px 0;transform:translateY(-70%) rotate(45deg)}#proj>span,#projMenu button>span{flex:1;min-width:0;overflow-wrap:anywhere}#proj small,#projMenu small{display:block}
+#projMenu{position:absolute;z-index:20;left:0;right:0;top:calc(100% + 4px);max-height:min(380px,60vh);overflow:auto;background:var(--card);border:1px solid var(--a);border-radius:10px;padding:4px;box-shadow:0 10px 28px #45271233}#projMenu button{width:100%;border-color:transparent;justify-content:flex-start;text-align:left;font-weight:400;color:inherit;gap:9px;padding:8px;min-height:44px}#projMenu [aria-selected=true]{background:var(--pale);font-weight:700}
+.dot{flex:none;width:10px;height:10px;border-radius:50%}.dot.red{background:#d3382c}.dot.yellow{background:#efb018}.dot.green{background:#3c9a62}.dot.gray{background:#a9a19b}
+#app{position:relative}#peek{position:absolute;z-index:30;width:min(520px,100%);background:var(--card);border:1px solid var(--a);border-radius:13px;padding:13px 15px;box-shadow:0 12px 34px #4527123d}#peek .tools{margin-bottom:0}#peek .actions{margin:0 0 0 auto}#peek textarea{margin-top:8px}.role.on{background:var(--pale);border-color:var(--a)}
+.pack{display:flex;flex-direction:column;gap:9px;flex:1}#drop{padding:10px 7px;border:1px dashed var(--edge);display:flex;align-items:center;justify-content:center;gap:8px;width:100%;border-radius:8px;background:var(--pale)}#drop.over{outline:2px dashed var(--a)}.end{margin-top:auto}.end .pri{flex:1;font-size:15px;padding:10px}.pad{padding:12px 15px;margin-top:13px}.muted{font-size:12px;color:var(--dim);padding:7px 0}.msg{padding:13px 0;border-bottom:1px solid var(--edge)}.msg .av{width:29px;height:29px;border-radius:50%}.msg p,.pre{margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}.msg p{font-size:14px}.msg time{font-size:11px;color:var(--dim)}.empty{text-align:center;padding:26px 4px;color:var(--dim);font-size:13px}.line{padding:9px 0;border-bottom:1px solid var(--edge);overflow-wrap:anywhere}.line:last-child,.msg:last-child{border:0}.batch{display:grid;grid-template-columns:2fr 1.7fr 100px 96px;align-items:center;gap:12px}.batch small{display:block}.actions{justify-content:flex-end;display:flex;gap:6px;flex-wrap:wrap;margin-top:13px}.well{background:var(--pale);font-size:13px;line-height:1.6;padding:10px;border-radius:8px;margin:8px 0;overflow-wrap:anywhere}.err{background:#f9e5df;color:#913527}a{color:var(--a)}summary{font-size:13px;font-weight:600;color:var(--a)}#banner{display:flex;gap:6px;align-items:center;justify-content:flex-end;font-size:12px;flex-wrap:wrap;color:var(--dim)}#banner b{margin-right:auto;font-size:15px;color:var(--a)}#sync:empty{display:none}#save{font-size:11px}#flow .row{flex-wrap:wrap}
 dialog{background:var(--card);color:inherit;max-height:87dvh;width:min(590px,94vw);border:1px solid var(--edge);border-radius:15px;padding:18px;box-shadow:0 8px 48px #321d1738;overflow:auto}dialog::backdrop{background:#36282066;backdrop-filter:blur(2px)}dialog textarea{margin:7px 0}dialog h3{margin-top:12px}dialog .bar{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
 #notice{position:fixed;z-index:99999;bottom:24px;left:50%;transform:translateX(-50%);background:#382f2a;color:white;border-radius:10px;max-width:90vw;width:max-content;padding:10px 15px}#notice:empty,.mobile{display:none}#app[aria-busy=true]{opacity:.75;pointer-events:none}
 @container(max-width:1050px){.cols{grid-template-columns:1fr 1fr}.cols>.panel:last-child{grid-column:1/-1}#team{grid-template-columns:repeat(3,1fr)}.batch{grid-template-columns:1fr 1fr auto auto}}
@@ -520,7 +575,7 @@ dialog:has(.overview){width:min(980px,94vw)}.overview{display:grid;grid-template
  <div id="sync"></div><div id="team"></div><div id="pendingCalls"></div><div id="suggest"></div>
  <div class="mobile"><button class="plain" data-do="jump" data-x="left">選任務</button><button class="plain" data-do="jump" data-x="editor">打包</button><button class="plain" data-do="jump" data-x="right">訊息</button><button class="plain" data-do="jump" data-x="batches">成果</button></div>
  <div class="cols"><section class="panel" id="left"><div class="between hd"><h2 class="row">${icon(6)}專案與子任務</h2><small id="number"></small></div>
- <input type="search" id="search" placeholder="搜尋專案名稱或類別" aria-label="搜尋專案"><select id="proj" aria-label="選擇單一專案"></select><div class="between"><button data-do="divide" class="plain">分工判斷表</button><button data-do="clear" class="plain">取消勾選</button></div><button type="button" id="recommend" class="pri" data-do="recommend">AI 推薦一起做</button><button hidden class="plain" id="early" data-do="early">不等雲端，先看分工表建議</button><small class="pickNote">依專案進度與交辦文字推薦，不讀附件內容。</small><div id="tasks"></div></section>
+ <input type="search" id="search" placeholder="搜尋專案名稱或類別" aria-label="搜尋專案"><div class="projBox"><button type="button" id="proj" aria-haspopup="listbox" aria-expanded="false" aria-label="選擇專案"></button><div id="projMenu" role="listbox" aria-label="專案" hidden></div></div><div class="between"><button data-do="divide" class="plain">分工判斷表</button><button data-do="clear" class="plain">取消勾選</button></div><button type="button" id="recommend" class="pri" data-do="recommend">AI 推薦一起做</button><button hidden class="plain" id="early" data-do="early">不等雲端，先看分工表建議</button><small class="pickNote">依專案進度與交辦文字推薦，不讀附件內容。</small><div id="tasks"></div></section>
  <section class="panel" id="editor"><div class="between hd"><h2 class="row">${icon(7)}任務打包 <span class="badge" id="amount"></span></h2><small id="save"></small></div>
  <div class="pack"><div class="tags" id="chosen"></div><div id="mismatch"></div>
  <label for="raw"><b>核心任務</b>　<small>打字或語音</small></label><textarea aria-label="交辦內容" id="raw" rows="4" maxlength="24000" placeholder="一句話交辦，例如「幫我把 Q1 季活動後續文件處理好」"></textarea>
@@ -537,13 +592,24 @@ dialog:has(.overview){width:min(980px,94vw)}.overview{display:grid;grid-template
  <section class="panel pad" id="batches"><div class="between"><h2>任務包與成果</h2><small id="count"></small></div><div id="queue"></div></section>
  <div class="muted">${demo?'離線測試 · 所有任務與訊息均為示例，重新載入即重設。':'僅顯示 Agent 寫入工作表的回報。草稿暫存在此裝置，原任務的時程、進度與結案狀態不會變更。'}</div></div>
  <dialog id="dlg"><div class="bar"><h2 id="title"></h2><button data-do="close" aria-label="關閉">✕</button></div><div id="body"></div><div id="warn" role="status"></div></dialog><div id="notice" role="status"></div>`;
- initialized=true;
+ initialized=true;peekWatch();
  root.addEventListener('click',e=>{const call=e.target.closest('[data-call]');if(call){e.stopPropagation();wake(e,call);return}const b=e.target.closest('[data-do]');if(b&&!busy){e.stopPropagation();Promise.resolve().then(()=>handle(b.dataset.do,b.dataset.x)).catch(err=>inform(err.message))}});
  root.addEventListener('change',e=>{let i=e.target.dataset.task;if(i!=null){let k=taskKey(pr.tasks[+i]);d.tasks=e.target.checked?[...new Set(d.tasks.concat(k))]:d.tasks.filter(x=>x!==k);touch();summary()}});
  $('source').onchange=()=>{d.source=$('source').value===''?'':sources()[+$('source').value]?.key;touch();summary()};
  $('raw').oninput=changedRaw;$('clean').oninput=()=>{d.clean=$('clean').value;touch();renderSources()};$('due').onchange=()=>{d.due=$('due').value;touch()};
- $('search').oninput=()=>{options();let s=$('search').value.trim().toLowerCase();let i=projects.findIndex(p=>(p.name+p.cat).toLowerCase().includes(s));if(s&&i>=0&&pr!==projects[i]){options(i);switchProject(i)}$('number').textContent=i<0?'無相符專案':(pr?.tasks.length||0)+' 項'};
- $('proj').onchange=()=>switchProject(+$('proj').value);
+ $('search').oninput=()=>{options();menu(true)};
+ $('search').onfocus=()=>{if($('search').value.trim())menu(true)};
+ $('proj').onclick=()=>{if(!menuOn)options();menu(!menuOn)};
+ $('projMenu').onclick=e=>{const b=e.target.closest('[data-proj]');if(b){pickProject(+b.dataset.proj);$('proj').focus()}};
+ $('left').addEventListener('keydown',e=>{
+  if(!e.target.closest('#search,.projBox')||e.isComposing)return;
+  const list=[...$('projMenu').querySelectorAll('[data-proj]')],at=list.indexOf(root.activeElement);
+  if(e.key==='Escape'&&menuOn){e.preventDefault();e.stopPropagation();menu(false);$('proj').focus()}
+  else if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(!menuOn){options();menu(true);return $('projMenu').querySelector('[aria-selected=true],[data-proj]')?.focus()}if(e.key==='ArrowUp'&&at<=0)return $('proj').focus();list[Math.min(list.length-1,at+(e.key==='ArrowDown'?1:-1))]?.focus()}
+  else if(e.key==='Enter'&&e.target.id==='search'&&list[0]){e.preventDefault();pickProject(+list[0].dataset.proj)}
+ });
+ root.addEventListener('pointerdown',e=>{if(menuOn&&!e.target.closest('#search,.projBox'))menu(false);if(peek&&!e.target.closest('#peek,.role'))peekClose()});
+ document.addEventListener('pointerdown',e=>{if(e.target!==host){if(initialized&&menuOn)menu(false);peekClose()}});
  $('uploads').onchange=e=>{addFiles([...e.target.files]);e.target.value=''};
  let zone=$('drop');zone.ondragover=e=>{e.preventDefault();zone.classList.add('over')};zone.ondragleave=()=>zone.classList.remove('over');zone.ondrop=e=>{e.preventDefault();e.stopPropagation();zone.classList.remove('over');addFiles([...e.dataTransfer.files])};
  $('dlg').oncancel=e=>{if(busy||writing)e.preventDefault()};
@@ -552,7 +618,7 @@ dialog:has(.overview){width:min(980px,94vw)}.overview{display:grid;grid-template
  if(!demo){try{let req=indexedDB.open('work-agent-v1',1);req.onupgradeneeded=()=>req.result.createObjectStore('draft');req.onsuccess=()=>{draftDB=req.result;if(pr&&!d.edited)switchProject(projects.indexOf(pr));else if(pr)saveDraft()}}catch(e){}}
 }
 function attach(parent){
- if(!owner()||!parent){if(initialized){stopMic();close()}host.remove();active=false;return}
+ if(!owner()||!parent){if(initialized){stopMic();close();menu(false);peekClose(true)}host.remove();active=false;return}
  if(!initialized)init();if(parent!==host.parentNode)parent.appendChild(host);
  if(!active){active=true;filter='全部';projectList();transact('list')}
 }
@@ -578,7 +644,7 @@ document.addEventListener('click',e=>{
  if(active&&e.target.closest?.('#dashTabs button.on[data-v="agent"],#v19m button.on[data-pg="agent"]'))forceRefresh();
 },true);
 async function refreshReports(){
- if(demo||!active||!owner()||!synced||!state.ready||document.hidden||busy||writing||refreshing||$('dlg').open)return;
+ if(demo||!active||!owner()||!synced||!state.ready||document.hidden||busy||writing||refreshing||$('dlg').open||peekDirty())return;
  const old=state;
  refreshing=true;
  try{

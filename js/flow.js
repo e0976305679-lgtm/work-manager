@@ -612,12 +612,13 @@ function topLoad(){
      +'<details class="v16-lall"><summary>全部 '+rules.length+' 種 ▾</summary><div class="v16-lpop">'+rules.map(lb).join('')+'</div></details></div>'
      :'<div class="v16-ld">〈週期任務〉裡沒有「事件起跑循環」規則。</div>')
    +'</div>';
-  var doneN=(FULL.t||[]).filter(function(t){return t.st==='已完成'&&!isSkipRow(t);}).length;
+  var doneN=doneTotal();
   h+='<div class="v16-qc q5"><div class="v16-qh"><span class="v16-qn">⑤ 過去完成了什麼？</span>'+T(5)+'</div>'
-   +'<div class="v16-num">'+doneN+'</div><div class="v16-sub">累積已完成的子任務</div>'
-   +'<button type="button" class="v16-btn v16-end'+(FLOW.showDone?' on':'')+'" id="tglDone" title="只顯示 Excel 原本就是進度 100 的子任務">'+(FLOW.showDone?'✓ ':'')+'顯示已完成</button></div>';
+   +'<div class="v16-num">'+doneN+'</div><div class="v16-sub">累積已完成的子任務</div></div>';
   return h+'</div>';
 }
+
+function doneTotal(){return (FULL.t||[]).filter(function(t){return t.st==='已完成'&&!isSkipRow(t);}).length;}
 
 /* ---------------- 月曆（節點） ---------------- */
 function monKey(){if(!FLOW.mon){var d=new Date();FLOW.mon=d.getFullYear()+'-'+p2(d.getMonth()+1);}return FLOW.mon;}
@@ -695,7 +696,8 @@ function calHTML(){
   var hl=!!(FLOW.open&&nodes.some(function(n){return n.key===FLOW.open;}));
   function chip(k,tone,sym){return '<span class="fn k-'+k+' t-'+tone+'" aria-hidden="true">'+(sym?'<span class="sy">'+sym+'</span>':'&nbsp;')+'</span>';}
   var h='<div class="calnav"><button data-mv="-1">◀</button><span class="m">'+y+' 年 '+m+' 月</span><button data-mv="1">▶</button><button data-mv="0">回本月</button>'
-    +'<span class="sp"></span><span class="tgl'+(FLOW.pred?' on':'')+'" id="tglPred">'+(FLOW.pred?'✓ ':'')+'流程推測</span>'
+    +'<span class="sp"></span><button type="button" class="tgl'+(FLOW.pred?' on':'')+'" id="tglPred" aria-pressed="'+!!FLOW.pred+'">'+(FLOW.pred?'✓ ':'')+'流程推測</button>'
+    +'<button type="button" class="tgl'+(FLOW.showDone?' on':'')+'" id="tglDone" aria-pressed="'+!!FLOW.showDone+'" title="在日曆上顯示已完成的子任務（以試算表已儲存的進度 100 為準）">'+(FLOW.showDone?'✓ ':'')+'顯示已完成 '+doneTotal()+'</button>'
     +'</div>'
     +(FLOW.notice&&Date.now()<FLOW.noticeUntil?'<div class="fnote" role="status">'+esc2(FLOW.notice)+'</div>':'')
     +'<div class="legend">'
