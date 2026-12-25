@@ -10,7 +10,7 @@
 var CFG = {
   CLIENT_ID: '246482775527-4jfjrv3f2iqmb72qqussl5aj1fgg0dps.apps.googleusercontent.com',
   SESSION_DAYS: 30,
-  CORE: ['任務主表', '設定', '循環步驟表', '假日表', '週期任務', '短名'],     // 登入先給這幾張
+  CORE: ['任務主表', '設定', '循環步驟表', '停用步驟', '假日表', '週期任務', '短名'],     // 登入先給這幾張
   REST: ['範本庫', 'Skill庫', '商品更新', 'Agent Memory'],                     // 畫面出來後在背景補
   LOG: '操作紀錄', LOG_DAYS: 7, LIB_DAYS: 183, TPL_MAX: 3000,
   ACC: '帳號', STAGE: '暫存區', STAGE_DATA: '暫存資料', NOTES: '主管意見',
@@ -192,9 +192,15 @@ function objs_(v, need) {
 }
 var OLD_ = {
   '循環步驟表': function () {
-    var H = ['類別', '步驟號', '名稱', '對照鍵（勿動）', '預估工時', '等待天數', '節點類型', '網址・路徑', '步驟', '提示詞／指令', '交棒', '參考', '週期類型', '週幾/每月幾號'];
+    var H = ['類別', '步驟號', '名稱', '對照鍵（勿動）', '預估工時', '等待天數', '節點類型', '網址・路徑', '步驟', '提示詞／指令', '交棒', '參考', '週期類型', '週幾/每月幾號', '執行者', '協作範圍', '不套用的專案'];
     return [H.map(function (h) { return h === '名稱' ? '步驟名稱' : h; })].concat(objs_(raw_('流程表'), ['列別', '步驟號'])
-      .filter(function (o) { return o['列別'] === '步驟' && !String(o['停用']).trim(); }).map(function (o) { return H.map(function (h) { return o[h]; }); }));
+      .filter(function (o) { return o['列別'] === '步驟' && !String(o['停用']).trim(); }).map(function (o) { return H.map(function (h) { return o[h] == null ? '' : o[h]; }); }));
+  },
+  /* 停用的步驟：只給名稱等基本欄（不含 SOP），舊專案做過的那一步才叫得出名字 */
+  '停用步驟': function () {
+    var H = ['類別', '步驟號', '名稱', '預估工時', '等待天數', '節點類型', '週期類型', '週幾/每月幾號'];
+    return [H.map(function (h) { return h === '名稱' ? '步驟名稱' : h; })].concat(objs_(raw_('流程表'), ['列別', '步驟號'])
+      .filter(function (o) { return o['列別'] === '步驟' && String(o['停用']).trim(); }).map(function (o) { return H.map(function (h) { return o[h]; }); }));
   },
   '週期任務': function () {
     var H = ['名稱', '觸發型態', '週期類型', '週幾/每月幾號', '備註', '類別', '步驟號', '每月合併', '起用日'];
@@ -380,6 +386,7 @@ var API = {
   /* 第 9 批：資料庫 */
   lib: function (req, who) { needEdit_(who); var lock = LockService.getScriptLock(); lock.waitLock(20000); try { return libSave_(req, who); } finally { lock.releaseLock(); } },
   libAct: function (req, who) { needEdit_(who); var lock = LockService.getScriptLock(); lock.waitLock(20000); try { return libAct_(req, who); } finally { lock.releaseLock(); } },
+  flow: function (req, who) { needEdit_(who); var lock = LockService.getScriptLock(); lock.waitLock(30000); try { return flow_(req, who); } finally { lock.releaseLock(); } },
   tplBodies: function (req, who) { needEdit_(who); return tplBodies_(); },
   libState: function (req, who) { needEdit_(who); return { ok: true, lib9: lib9State_() }; },
   up: function (req, who) { needEdit_(who); return up9_(req); },
@@ -962,10 +969,11 @@ function wkGrid_(name, need) {
 function wkFlow_(today) {
   var steps = {}, rules = [], G = wkGrid_('循環步驟表', ['類別', '步驟號']);
   if (G) {
-    var ci = G.col(['類別']), ni = G.col(['步驟號']), mi = G.col(['步驟名稱']), ki = G.col(['節點類型']);
+    var ci = G.col(['類別']), ni = G.col(['步驟號']), mi = G.col(['步驟名稱']), ki = G.col(['節點類型']), ai = G.col(['不套用的專案']);
     G.rows.forEach(function (r) {
       var cat = String(r[ci] || '').trim(), no = parseFloat(r[ni]); if (!cat || isNaN(no)) return;
-      (steps[cat] = steps[cat] || []).push({ no: no, name: mi >= 0 ? String(r[mi] || '').trim() : '', kind: (ki >= 0 && String(r[ki] || '').trim()) || '執行' });
+      (steps[cat] = steps[cat] || []).push({ no: no, name: mi >= 0 ? String(r[mi] || '').trim() : '', kind: (ki >= 0 && String(r[ki] || '').trim()) || '執行',
+        not: ai >= 0 ? String(r[ai] || '').split('；') : [] });
     });
     Object.keys(steps).forEach(function (k) { steps[k].sort(function (a, b) { return a.no - b.no; }); });
   }
@@ -986,7 +994,9 @@ function wkFlow_(today) {
       if (ok) rules.push(x);
     });
   }
-  return { steps: steps, rules: rules, today: today || Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd') };
+  var off = {}, O = newTabs_() ? wkGrid_('停用步驟', ['類別', '步驟號']) : null;
+  if (O) O.rows.forEach(function (r) { var no = parseFloat(r[1]); if (!isNaN(no)) (off[r[0]] = off[r[0]] || []).push({ no: no, name: String(r[2] || ''), kind: String(r[5] || '') || '執行' }); });
+  return { steps: steps, off: off, rules: rules, today: today || Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd') };
 }
 function wkAgg_(ts) {
   if (ts.every(function (t) { return t.st === '已完成'; })) return '已完成';
@@ -1014,6 +1024,7 @@ function wkChain_(inst, FL) {
     var br = FL.rules.filter(function (r) { return r.bundle && r.cat === inst.cat; });
     sm = sm.filter(function (s) { return br.some(function (r) { return !r.rng || (s.no >= r.a && s.no <= r.b); }); });
   } else if (rule && rule.rng) sm = sm.filter(function (s) { return s.no >= rule.a && s.no <= rule.b; });
+  sm = flSteps_(sm, (FL.off || {})[inst.cat] || [], inst.p, inst.tasks);
   var inR = {}, by = {}, extras = [], closed = false;
   sm.forEach(function (s) { inR[s.no] = 1; });
   inst.tasks.forEach(function (t) {
@@ -1561,7 +1572,7 @@ var L9 = {
   LOG_HDR: ['紀錄ID', '時間', '修改者', '類型', '裝置', '動作', '對象', '名稱', '欄位', '改前', '改後', '狀態', '處理時間', '處理者'],
   PU_HDR: ['更新ID', '生效日', '收到日', '主題', '重點', '雲端資料夾', '資料夾資訊', '條文', '網頁', '社群貼文', '廣告', '相關專案', '備註', '修改者', '最後更新'],
   AM_HDR: ['紀錄ID', '子任務名稱', 'Task ID', '執行日期', '執行 Agent', 'SOP / Skill 版本', '審核狀態', 'MD 檔名', '雲端檔案（預覽連結）', '備註', '修改者', '最後更新', '專案'],
-  KIND: { sop: 'SOP', tpl: '範本', skill: 'Skill', pu: '商品更新', am: 'Agent Memory' },
+  KIND: { sop: 'SOP', tpl: '範本', skill: 'Skill', pu: '商品更新', am: 'Agent Memory', flow: '流程' },
   ROOT: '工作管理系統', MAXFILE: 25 * 1024 * 1024
 };
 function k9_(s) { return String(s == null ? '' : s).replace(/\s/g, ''); }
@@ -2041,7 +2052,7 @@ function ag4Str_(v,n){
 function ag4View_(){
   var q=ag4Table_('q',false),m=ag4Table_('m',false);
   var links=(PropertiesService.getScriptProperties().getProperty('AG4_CHANNELS')||'').split(',');
-  return {ok:true,nt:newTabs_(),channels:[''].concat(links.slice(0,5)),ready:!!(q.sh&&m.sh),q:q.rows.map(function(r){return r.v.slice(0,10)}),m:m.rows.map(function(r){return r.v})};
+  return {ok:true,nt:newTabs_(),channels:[''].concat(links.slice(0,5)),ready:!!(q.sh&&m.sh),q:q.rows.map(function(r){return r.v.slice(0,10)}),m:m.rows.map(function(r){return r.v}),multi:true,ex:flEx_()};
 }
 function ag4Find_(t,id){
   var r=t.rows.filter(function(r){return r.v[0]===id;})[0];
@@ -2056,7 +2067,7 @@ function ag4Main_(p){
   p.tasks.forEach(function(t){
     var r=v[t.row-1];
     function cell(n){return r?String(r[h.indexOf(n)]==null?'':r[h.indexOf(n)]).trim():''}
-    if(!r||used[t.row]||cell('專案')!==p.name||cell('類別')!==p.cat||cell('子任務名稱')!==t.name||String(t.step||'')!==String(+cell('循環步驟')||''))throw Error('子任務已異動或未儲存，請重讀試算表後重新選擇');
+    if(!r||used[t.row]||cell('專案')!==(t.project||p.name)||cell('類別')!==(t.cat||p.cat)||cell('子任務名稱')!==t.name||String(t.step||'')!==String(+cell('循環步驟')||''))throw Error('子任務已異動或未儲存，請重讀試算表後重新選擇');
     used[t.row]=true;
   });
 }
@@ -2122,3 +2133,320 @@ API.agent4=function(req,who){
     return ag4View_();
   }finally{lock.releaseLock();}
 };
+
+/* ============================== v21：流程設計（新增專案循環）與分工標籤 ==============================
+   - 〈流程表〉是唯一的順序來源：存檔時列順序和步驟號一起變成新的 1、2、3，並同時更新所有用到步驟號的地方
+   - 停用的步驟留在原本的位置，步驟號改成前一步＋0.1（例：5.1），所以做到一半的專案先後順序不會亂
+   - 新加的步驟把當時已經有的專案記在「不套用的專案」，勾選要套用的除外；之後新開的專案一律套用
+   - 每一個寫入都記下原值；中途出錯或最後核對不符，全部照相反順序還原                                    */
+var FL_ADD = ['協作範圍', '不套用的專案'];
+var FL_F = { n: '名稱', h: '預估工時', w: '等待天數', k: '節點類型', wt: '週期類型', wd: '週幾/每月幾號' };
+var FL_HUMAN = '人類自行執行', FL_AI = 'AI Agent 協作';
+function flSteps_(sm, off, p, tasks) {
+  var has = {}; tasks.forEach(function (t) { if (t.stp) has[t.stp] = 1; });
+  return sm.filter(function (s) { return has[s.no] || (s.not || []).indexOf(p) < 0; })
+    .concat(off.filter(function (s) { return has[s.no]; })).sort(function (a, b) { return a.no - b.no; });
+}
+/* 文字看起來像公式、數字或日期時加上 '，避免試算表自動轉換 */
+function flLit_(v) { return typeof v === 'string' && v && (/^[=+'@]/.test(v) || /^[\d\s\/\-.:,%]+$/.test(v)) ? "'" + v : v; }
+function flTx_() {
+  var u = [];
+  return {
+    set: function (sh, r, c, v) {
+      var g = sh.getRange(r, c), f = g.getFormula(), o = f || g.getValue();
+      if (!f && !(o instanceof Date) && !(v instanceof Date) && typeof o === typeof v && o === v) return;
+      u.push(function () { sh.getRange(r, c).setValue(f ? f : flLit_(o)); });
+      g.setValue(flLit_(v));
+    },
+    formula: function (sh, r, c, f) { sh.getRange(r, c).setFormulaR1C1(f); },            // 只用在剛插入的列，還原時整列刪掉
+    move: function (sh, from, to) {                                                        // 只往上搬
+      if (from === to) return;
+      sh.moveRows(sh.getRange(from, 1), to); u.push(function () { sh.moveRows(sh.getRange(to, 1), from + 1); });
+    },
+    insert: function (sh, after, n) { if (!n) return; sh.insertRowsAfter(after, n); u.push(function () { sh.deleteRows(after + 1, n); }); },
+    prop: function (k, v) {
+      var p = PropertiesService.getScriptProperties(), o = p.getProperty(k);
+      u.push(function () { if (o == null) p.deleteProperty(k); else p.setProperty(k, o); });
+      if (v == null) p.deleteProperty(k); else p.setProperty(k, v);
+    },
+    undo: function () { while (u.length) u.pop()(); SpreadsheetApp.flush(); }
+  };
+}
+function flTable_() {
+  var sh = SpreadsheetApp.getActive().getSheetByName('流程表'); if (!sh) throw new Error('找不到〈流程表〉');
+  var T = tbl9_(L9.STEPS), add = FL_ADD.filter(function (n) { return T.col[n] == null; });
+  if (add.length) {
+    var w = 0; T.v[T.hr].forEach(function (h, i) { if (String(h).trim()) w = i + 1; });
+    var lack = w + add.length - sh.getMaxColumns(); if (lack > 0) sh.insertColumnsAfter(sh.getMaxColumns(), lack);
+    sh.getRange(T.hr + 1, w).copyTo(sh.getRange(T.hr + 1, w + 1, 1, add.length));
+    sh.getRange(T.hr + 1, w + 1, 1, add.length).setValues([add]);
+    SpreadsheetApp.flush(); T = tbl9_(L9.STEPS);
+  }
+  return T;
+}
+function flRows_(T, cat, kind) {
+  var out = [], c = T.col;
+  for (var r = T.hr + 1; r < T.v.length; r++) {
+    var v = T.v[r]; if (String(v[c['類別']]).trim() !== cat || String(v[c['列別']]) !== kind) continue;
+    out.push({ r: r + 1, no: parseFloat(v[c['步驟號']]), off: !!String(v[c['停用']] || '').trim(), v: v });
+  }
+  return out;
+}
+function flNorm_(x) { if (x == null) return ''; if (x instanceof Date) return txt9_(x); var s = String(x).replace(/\r\n?/g, '\n').trim(); return s !== '' && !isNaN(+s) ? String(+s) : s; }
+function flBase_(T, row) { var o = { no: row.no }; Object.keys(FL_F).forEach(function (k) { o[k] = flNorm_(row.v[T.col[FL_F[k]]]); }); if (!o.k) o.k = '執行'; return o; }
+function flCheck_(steps) {
+  if (!Array.isArray(steps) || !steps.length || steps.length > 60) throw new Error('步驟數量不對');
+  var used = {};
+  steps.forEach(function (s, i) {
+    if (!String(s.n || '').trim()) throw new Error('第 ' + (i + 1) + ' 步沒有步驟名稱');
+    if (['執行', '選配', '他人', '等待'].indexOf(s.k) < 0) throw new Error('第 ' + (i + 1) + ' 步的節點類型不對');
+    ['h', 'w'].forEach(function (f) { var x = String(s[f] == null ? '' : s[f]).trim(); if (x !== '' && !(+x >= 0)) throw new Error('第 ' + (i + 1) + ' 步的' + FL_F[f] + '要填數字'); });
+    if (s.no != null) { if (used[s.no]) throw new Error('步驟重複'); used[s.no] = 1; }
+  });
+}
+function flVal_(k, v) { v = String(v == null ? '' : v).trim(); return (k === 'h' || k === 'w' || k === 'wd') && v !== '' && !isNaN(+v) ? +v : v; }
+/* 「類別#步驟號」換號碼，多個用；分隔 */
+function flMount_(txt, cat, map) {
+  return String(txt).split(/([；;\n]+)/).map(function (x) {
+    var t = x.trim(), i = t.lastIndexOf('#'); if (i < 0 || t.slice(0, i).trim() !== cat) return x;
+    var n = numTxt9_(t.slice(i + 1)); return map[n] != null ? cat + '#' + map[n] : x;
+  }).join('');
+}
+function flToday_() { return Utilities.parseDate(Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd') + ' 00:00:00', 'Asia/Taipei', 'yyyy-MM-dd HH:mm:ss'); }
+function flFix_(tx, T, r, col, fixes) {
+  var t = txt9_(T.v[r - 1][col]);
+  fixes.slice().sort(function (a, b) { return b.at - a.at; }).forEach(function (f) {
+    if (t.substr(f.at, f.from.length) !== f.from) throw new Error('說明文字剛剛被改過，請重新整理再試');
+    t = t.slice(0, f.at) + f.to + t.slice(f.at + f.from.length);
+  });
+  return t;
+}
+function flow_(req, who) {
+  if (!newTabs_()) return { ok: false, err: 'bad_op' };
+  if (req.do === 'label') return flLabel_(req, who);
+  if (req.do !== 'save' && req.do !== 'new') return { ok: false, err: 'bad_op' };
+  if (stageInfo_()) return { ok: false, err: 'server', msg: '還有未儲存的任務變更，請先按【儲存】或捨棄，再改流程' };
+  var tx = flTx_();
+  try { return req.do === 'save' ? flSave_(req, who, tx) : flNew_(req, who, tx); }
+  catch (e) {
+    try { tx.undo(); } catch (e2) { console.error(e2); return { ok: false, err: 'server', msg: '沒有存成功，還原時也出錯，請先不要操作並檢查〈流程表〉：' + errMsg_(e) }; }
+    return { ok: false, err: 'server', msg: '沒有存成功，資料已全部還原：' + errMsg_(e) };
+  }
+}
+/* 覆蓋原範本。req = {cat, base:[目前的步驟], steps:[新的步驟，no＝原步驟號，新增的沒有 no], rule, apply:[專案], fixes:[說明文字], exec:{步驟號:[執行者,協作範圍]}} */
+function flSave_(req, who, tx) {
+  flCheck_(req.steps);
+  var T = flTable_(), C = T.col, sh = T.sh, cat = String(req.cat || ''), rows = flRows_(T, cat, '步驟').sort(function (a, b) { return a.r - b.r; });
+  if (!rows.length) return { ok: false, err: 'server', msg: '〈流程表〉找不到「' + cat + '」' };
+  rows.forEach(function (x, i) { if (i && x.r !== rows[i - 1].r + 1) throw new Error('〈流程表〉「' + cat + '」的步驟沒有排在一起'); if (isNaN(x.no)) throw new Error('〈流程表〉有步驟沒有步驟號'); });
+  var old = rows.slice().sort(function (a, b) { return a.no - b.no; }), byNo = {}; old.forEach(function (x) { byNo[numTxt9_(x.no)] = x; });
+  var now = old.filter(function (x) { return !x.off; }).map(function (x) { return flBase_(T, x); });
+  var key = function (a) { return JSON.stringify(a.map(function (o) { return [+o.no].concat(Object.keys(FL_F).map(function (k) { return flNorm_(o[k]); })); })); };
+  if (key(now) !== key(req.base || [])) return { ok: false, err: 'server', msg: '這個流程剛剛被改過，請重新整理後再改' };
+
+  /* 新的步驟號 */
+  var keep = {}, map = {}, items = [];
+  req.steps.forEach(function (s, i) {
+    var x = s.no != null ? byNo[numTxt9_(s.no)] : null; if (s.no != null && !x) throw new Error('找不到原本的第 ' + s.no + ' 步');
+    var it = { x: x, s: s, no: i + 1 }; items.push(it); if (x) { x.it = it; keep[numTxt9_(x.no)] = 1; map[numTxt9_(x.no)] = i + 1; }
+  });
+  var at = 0, cnt = {};
+  old.forEach(function (x) {
+    if (x.it) { if (!x.off) at = x.it.no; return; }
+    var n = cnt[at] = (cnt[at] || 0) + 1; if (n > 9) throw new Error('同一個位置停用的步驟太多');
+    x.it = { x: x, no: at + n / 10, off: true }; items.push(x.it); map[numTxt9_(x.no)] = numTxt9_(Math.round(x.it.no * 10) / 10); x.it.no = +map[numTxt9_(x.no)];
+  });
+  items.sort(function (a, b) { return a.no - b.no; });
+  var gone = old.filter(function (x) { return x.it.off && !x.off; });
+
+  /* 讀好其他頁（寫入前先確認都讀得到） */
+  var M = tbl9_('任務主表', ['專案', '子任務名稱', '循環步驟']); if (!M) throw new Error('找不到〈任務主表〉');
+  var mc = M.col, main = [];
+  for (var r = M.hr + 1; r < M.v.length; r++) {
+    var v = M.v[r]; if (String(v[mc['類別']]).trim() !== cat || v[mc['循環步驟']] === '') continue;
+    main.push({ r: r + 1, no: numTxt9_(v[mc['循環步驟']]), v: v });
+  }
+  var others = []; main.forEach(function (x) { var p = String(x.v[mc['專案']]).trim(); if (others.indexOf(p) < 0 && (req.apply || []).indexOf(p) < 0) others.push(p); });
+  var fixes = {}; (req.fixes || []).forEach(function (f) { var k = f.src + '\u0001' + f.key + '\u0001' + f.field; (fixes[k] = fixes[k] || []).push(f); });
+  var stat = { tasks: 0, mounts: 0, texts: 0, skipped: 0, creds: 0 }, changes = [];
+
+  /* 說明文字（用舊號碼找列，要在搬動之前做） */
+  Object.keys(fixes).forEach(function (k) {
+    var a = k.split('\u0001'), D = L9_DEF[a[0]]; if (!D || ['sop', 'tpl', 'skill'].indexOf(a[0]) < 0) throw new Error('說明文字來源不對');
+    var X = a[0] === 'sop' ? T : tbl9_(D.sheet), r = findRow9_(a[0], X, a[1]), c = X.col[k9_(a[2])]; if (r < 0 || c == null) throw new Error('找不到要改的說明文字');
+    tx.set(X.sh, r + 1, c + 1, flFix_(tx, X, r + 1, c, fixes[k])); stat.texts += fixes[k].length;
+  });
+
+  /* 流程表：插入新列、搬到新位置、寫入內容 */
+  var first = rows[0].r, fresh = items.filter(function (it) { return !it.x; }), cur = rows.map(function (x) { return x.it; });
+  var fm = sh.getRange(first, 1, 1, T.lc).getFormulasR1C1()[0];
+  if (fresh.length) {
+    tx.insert(sh, first, fresh.length);
+    fresh.forEach(function (it, i) { fm.forEach(function (f, c) { if (f) tx.formula(sh, first + 1 + i, c + 1, f); }); });
+    cur = cur.slice(0, 1).concat(fresh, cur.slice(1));
+  }
+  items.forEach(function (it, i) { var j = cur.indexOf(it); if (j !== i) { tx.move(sh, first + j, first + i); cur.splice(i, 0, cur.splice(j, 1)[0]); } });
+  var put = function (r, name, v) { tx.set(sh, r, C[k9_(name)] + 1, v); };
+  items.forEach(function (it, i) {
+    var r = first + i, x = it.x;
+    if (!x) { put(r, '類別', cat); put(r, '列別', '步驟'); put(r, '不套用的專案', others.join('；')); }
+    if (!x || numTxt9_(x.no) !== numTxt9_(it.no)) put(r, '步驟號', it.no);
+    if (it.off) { if (!x.off) put(r, '停用', '是'); return; }
+    if (x && x.off) put(r, '停用', '');
+    var b = x ? flBase_(T, x) : {};
+    Object.keys(FL_F).forEach(function (k) { if (!x || flNorm_(b[k]) !== flNorm_(it.s[k])) put(r, FL_F[k], flVal_(k, it.s[k])); });
+    var ex = (req.exec || {})[x ? numTxt9_(x.no) : 'new'];
+    if (ex && !(x && String(x.v[C['執行者']] || '').trim())) { put(r, '執行者', ex[0] === FL_AI ? FL_AI : FL_HUMAN); put(r, '協作範圍', String(ex[1] || '').slice(0, 300)); }
+  });
+
+  /* 規則：步驟範圍跟著換；只有一條規則時可以改什麼時候開始 */
+  var rules = flRows_(T, cat, '規則'), month = [];                                          // 規則列都在步驟列上面，列號沒有變
+  rules.forEach(function (x) {
+    if (x.r > first) throw new Error('〈流程表〉「' + cat + '」的規則要排在步驟上面');
+    if (String(x.v[C['觸發型態']]) === '整月循環') month.push(String(x.v[C['名稱']]));
+    var g = String(x.v[C['步驟號']]).trim(), m = /^(\d+)(?:\s*[～~-]\s*(\d+))?$/.exec(g); if (!m) return;
+    var a = +m[1], b = +(m[2] || m[1]), ns = old.filter(function (o) { return !o.it.off && !o.off && o.no >= a && o.no <= b; }).map(function (o) { return o.it.no; });
+    if (!ns.length) throw new Error('規則「' + x.v[C['名稱']] + '」的步驟都被刪掉了，請先改規則');
+    var lo = Math.min.apply(null, ns), hi = Math.max.apply(null, ns), t = lo === hi ? lo : lo + '～' + hi;
+    if (String(t) !== g) { put(x.r, '步驟號', t); changes.push({ f: '規則範圍 ' + x.v[C['名稱']], before: g, after: String(t) }); }
+  });
+  if (req.rule && rules.length === 1) flRule_(put, rules[0].r, req.rule, function (n) { return flNorm_(rules[0].v[C[k9_(n)]]); }, changes);
+
+  /* 任務主表 */
+  var apply = {}; (req.apply || []).forEach(function (p) { apply[p] = 1; });
+  var mset = function (x, name, v) { tx.set(M.sh, x.r, mc[name] + 1, v); }, wrk = Object.keys(mc).filter(function (k) { return /^工作回報/.test(k); })[0];
+  main.forEach(function (x) {
+    var n = map[x.no]; if (n == null) return;
+    if (String(n) !== x.no) { mset(x, '循環步驟', +n); stat.tasks++; }
+    var m = /^(.*)\|(\d{4}-\d{2}-\d{2})·([\d.]+)$/.exec(String(x.v[mc['流程鍵']] || ''));
+    if (m && month.indexOf(m[1]) >= 0 && map[m[3]] != null && String(map[m[3]]) !== m[3]) mset(x, '流程鍵', m[1] + '|' + m[2] + '·' + map[m[3]]);
+    var g = byNo[x.no]; if (gone.indexOf(g) < 0 || !apply[String(x.v[mc['專案']]).trim()]) return;
+    if (+x.v[mc['進度%']] || (wrk && String(x.v[mc[wrk]] || '').trim())) return;             // 動過的保留
+    mset(x, '子任務名稱', '【略過】' + g.v[C['名稱']]); mset(x, '進度%', 100); mset(x, '完成日', flToday_()); mset(x, '開始日', ''); mset(x, '預計完成日', ''); stat.skipped++;
+  });
+
+  /* 範本庫、Skill庫的掛載步驟；操作紀錄的對象 */
+  [L9.TPL, L9.SKILL].forEach(function (name) {
+    var X = tbl9_(name); if (!X) return; var c = X.col['掛載步驟'];
+    for (var r = X.hr + 1; r < X.v.length; r++) { var o = String(X.v[r][c]), n = flMount_(o, cat, map); if (n !== o) { tx.set(X.sh, r + 1, c + 1, n); stat.mounts++; } }
+  });
+  var L = tbl9_(L9.LOG), lt = L && L.col['類型'], lo = L && L.col['對象'];
+  if (L) for (var r2 = L.hr + 1; r2 < L.v.length; r2++) if (String(L.v[r2][lt]) === 'SOP') { var o2 = String(L.v[r2][lo]), n2 = flMount_(o2, cat, map); if (n2 !== o2) tx.set(L.sh, r2 + 1, lo + 1, n2); }
+
+  /* Agent 協作：還沒驗收完的任務包、標籤例外 */
+  var A = tbl9_('Agent 協作', ['列別', 'ID']), catOf = {}; main.forEach(function (x) { catOf[x.r] = 1; });
+  if (A) for (var r3 = A.hr + 1; r3 < A.v.length; r3++) {
+    var a = A.v[r3], kind = String(a[A.col['列別']]);
+    if (kind === '標籤') { var o3 = String(a[A.col['任務包ID']]), n3 = flMount_(o3, cat, map); if (n3 !== o3) tx.set(A.sh, r3 + 1, A.col['任務包ID'] + 1, n3); }
+    if (kind !== '派工' || ['已驗收', '測試完成'].indexOf(String(a[A.col['狀態']])) >= 0) continue;
+    var snap; try { snap = JSON.parse(a[A.col['子任務快照']]); } catch (e) { continue; }
+    var hit = false; snap.forEach(function (t) { var n = map[numTxt9_(t.step)]; if (catOf[t.row] && n != null && String(n) !== numTxt9_(t.step)) { t.step = +n; hit = true; } });
+    if (hit) tx.set(A.sh, r3 + 1, A.col['子任務快照'] + 1, JSON.stringify(snap));
+  }
+
+  /* 🔒 帳密的鍵 */
+  var P = PropertiesService.getScriptProperties(), cr = [];
+  Object.keys(map).forEach(function (n) { if (String(map[n]) === n) return; var k = credKey9_(cat + '#' + n), raw = P.getProperty(k); if (raw) cr.push([k, raw, cat + '#' + map[n]]); });
+  cr.forEach(function (x) { tx.prop(x[0], null); });
+  cr.forEach(function (x) { var o = JSON.parse(x[1]); o.k = x[2]; tx.prop(credKey9_(x[2]), JSON.stringify(o)); stat.creds++; });
+
+  /* 核對：每筆子任務都還對到原本那一步 */
+  SpreadsheetApp.flush();
+  var M2 = tbl9_('任務主表', ['專案', '子任務名稱', '循環步驟']), names = {};
+  old.forEach(function (x) { names[numTxt9_(x.no)] = x.it.off ? String(x.v[C['名稱']]).trim() : String(x.it.s.n).trim(); });
+  main.forEach(function (x) {
+    if (names[x.no] == null) return;
+    var v = M2.v[x.r - 1], got = String(v[mc['循環步驟名稱']]).trim();
+    if (got !== names[x.no]) throw new Error('核對不符：任務主表第 ' + x.r + ' 列應該是「' + names[x.no] + '」，卻變成「' + got + '」');
+  });
+  var after = flRows_(tbl9_(L9.STEPS), cat, '步驟').map(function (x) { return numTxt9_(x.no); });
+  if (after.join() !== items.map(function (it) { return numTxt9_(it.no); }).join()) throw new Error('核對不符：〈流程表〉的步驟順序');
+
+  changes.unshift({ f: '步驟', before: JSON.stringify(now), after: JSON.stringify(items.filter(function (it) { return !it.off; }).map(function (it) { return { no: it.no, old: it.x ? it.x.no : null, n: it.s.n, h: it.s.h, w: it.s.w, k: it.s.k, wt: it.s.wt, wd: it.s.wd }; })) });
+  logRows9_(who.name || ownerName_(), 'flow', cat, cat, changes, false);
+  return { ok: true, cat: cat, stat: stat };
+}
+function flRule_(put, r, u, cur, changes) {
+  var trig = String(u[0]), type = String(u[1]), day = String(u[2] == null ? '' : u[2]).trim(), L = { '每週': 7, '每月': 31, '每月第N工作天': 23, '每季': 31 };
+  if (['單日到期', '日期起跑循環', '事件起跑循環', '整月循環'].indexOf(trig) < 0) throw new Error('觸發型態不對');
+  if (type === '遇到才開始') { trig = '事件起跑循環'; day = ''; }
+  else if (!L[type] || trig === '事件起跑循環') throw new Error('週期類型和觸發型態對不起來');
+  else if (!/^\d+$/.test(day) || +day < 1 || +day > L[type]) throw new Error('「週幾/每月幾號」要填 1～' + L[type]);
+  [['觸發型態', trig], ['週期類型', type], ['週幾/每月幾號', day]].forEach(function (x) {
+    var o = cur(x[0]); if (o === flNorm_(x[1])) return;
+    put(r, x[0], x[1] !== '' && !isNaN(+x[1]) ? +x[1] : x[1]); changes.push({ f: x[0], before: o, after: x[1] });
+  });
+}
+/* 另存新專案：複製成一份新的步驟表，原範本不動。req = {name, src, steps, rule, fixes, exec} */
+function flNew_(req, who, tx) {
+  flCheck_(req.steps);
+  var T = flTable_(), C = T.col, sh = T.sh, name = String(req.name || '').replace(/\s+/g, ' ').trim();
+  if (!name || name.length > 60 || /[#|；;\n]/.test(name)) throw new Error('專案名稱不能空白，也不能有 # | ；');
+  var last = T.hr, has = false, src = String(req.src || ''), any = null;
+  for (var r = T.hr + 1; r < T.v.length; r++) {
+    var v = T.v[r], c0 = String(v[C['類別']]).trim(); if (!c0) continue; last = r;
+    if (c0 === name || (v[C['列別']] === '規則' && String(v[C['名稱']]).trim() === name)) has = true;
+    if (v[C['列別']] === '規則' && !any && String(v[C['觸發型態']]) === '事件起跑循環') any = c0;
+  }
+  if (has) throw new Error('已經有「' + name + '」');
+  var head = flRows_(T, src, '類別')[0] || flRows_(T, any, '類別')[0], rs = flRows_(T, src, '規則'), rule = rs.length === 1 ? rs[0] : flRows_(T, any, '規則')[0];
+  var old = {}, sample = flRows_(T, src || any, '步驟')[0]; flRows_(T, src, '步驟').forEach(function (x) { old[numTxt9_(x.no)] = x; });
+  var n = req.steps.length, at = last + 1, w = T.lc;
+  tx.insert(sh, at, n + 2);
+  var copy = function (from, to) { sh.getRange(from, 1, 1, w).copyTo(sh.getRange(to, 1, 1, w)); }, put = function (r, name, v) { sh.getRange(r, C[k9_(name)] + 1).setValue(flLit_(v)); };
+  copy(head.r, at + 1); copy(rule.r, at + 2); put(at + 1, '類別', name); put(at + 2, '類別', name); put(at + 2, '名稱', name); put(at + 2, '步驟號', '全部');
+  ['備註', '每月合併', '起用日'].forEach(function (k) { put(at + 2, k, ''); });
+  flRule_(put, at + 2, req.rule || ['事件起跑循環', '遇到才開始', ''], function () { return '\u0001'; }, []);
+  var map = {}, fx = {}; (req.fixes || []).forEach(function (f) { if (f.src === 'sop') { var k = f.key + '\u0001' + f.field; (fx[k] = fx[k] || []).push(f); } });
+  req.steps.forEach(function (s, i) {
+    var x = s.no != null ? old[numTxt9_(s.no)] : null, r = at + 3 + i; copy((x || sample).r, r);
+    put(r, '類別', name); put(r, '步驟號', i + 1); ['停用', '起用日', '不套用的專案', '排序'].forEach(function (k) { if (C[k] != null) put(r, k, ''); });
+    if (x) map[numTxt9_(s.no)] = i + 1; else L9.SOP.concat(['備註', '執行者', '協作範圍']).forEach(function (k) { put(r, k, ''); });
+    Object.keys(FL_F).forEach(function (k) { put(r, FL_F[k], flVal_(k, s[k])); });
+    var ex = (req.exec || {})[x ? numTxt9_(x.no) : 'new'];
+    if (ex && !(x && String(x.v[C['執行者']] || '').trim())) { put(r, '執行者', ex[0] === FL_AI ? FL_AI : FL_HUMAN); put(r, '協作範圍', String(ex[1] || '').slice(0, 300)); }
+    if (x) Object.keys(fx).forEach(function (k) { var a = k.split('\u0001'); if (a[0] === src + '#' + numTxt9_(x.no)) put(r, a[1], flFix_(tx, T, x.r, C[k9_(a[1])], fx[k])); });
+  });
+  /* 設定的類別清單 */
+  var S = SpreadsheetApp.getActive().getSheetByName('設定'), sv = S.getDataRange().getValues(), ok = false;
+  for (var i = 0; i < Math.min(15, sv.length) && !ok; i++) { var c = sv[i].map(k9_).indexOf('類別'); if (c < 0) continue; var q = i + 1; while (q < sv.length && String(sv[q][c]).trim()) q++; tx.set(S, q + 1, c + 1, name); ok = true; }
+  if (!ok) throw new Error('〈設定〉找不到「類別」欄');
+  /* 範本、Skill 也掛到新的這一份 */
+  [L9.TPL, L9.SKILL].forEach(function (t) {
+    var X = tbl9_(t); if (!X || !src) return; var c = X.col['掛載步驟'];
+    for (var r = X.hr + 1; r < X.v.length; r++) {
+      var o = String(X.v[r][c]), add = o.split(/[；;\n]+/).map(function (z) { z = z.trim(); var k = z.lastIndexOf('#'); if (k < 0) return z === src ? name : ''; var m = z.slice(0, k).trim() === src && map[numTxt9_(z.slice(k + 1))]; return m ? name + '#' + m : ''; }).filter(String);
+      if (add.length) tx.set(X.sh, r + 1, c + 1, o + '；' + add.join('；'));
+    }
+  });
+  SpreadsheetApp.flush();
+  var chk = flRows_(tbl9_(L9.STEPS), name, '步驟'); if (chk.length !== n || chk.some(function (x, i) { return x.no !== i + 1; })) throw new Error('核對不符：新的步驟表');
+  try { sh.getRange(at + 2, 1, n + 1).shiftRowGroupDepth(1); } catch (e) {}
+  logRows9_(who.name || ownerName_(), 'flow', name, name, [{ f: '（新增）', before: src ? '複製自「' + src + '」' : '', after: JSON.stringify(req.steps) }], false);
+  return { ok: true, cat: name };
+}
+/* 分工標籤。整個流程的這一步寫在〈流程表〉；只改這個專案的寫在〈Agent 協作〉（列別＝標籤）。
+   req = {cat, no, ai, scope, proj（只改這個專案）, clear（拿掉這個專案的例外）} */
+function flEx_() {
+  var A = newTabs_() ? tbl9_('Agent 協作', ['列別', 'ID']) : null, out = []; if (!A) return out;
+  for (var r = A.hr + 1; r < A.v.length; r++) { var v = A.v[r]; if (String(v[A.col['列別']]) === '標籤') out.push({ r: r + 1, p: String(v[A.col['專案']]), at: String(v[A.col['任務包ID']]), ai: String(v[A.col['類型']]) === FL_AI, scope: String(v[A.col['內容']]) }); }
+  return out;
+}
+function flLabel_(req, who) {
+  var T = flTable_(), key = String(req.cat) + '#' + numTxt9_(req.no), r = findRow9_('sop', T, key), who2 = req.ai ? FL_AI : FL_HUMAN, scope = String(req.scope == null ? '' : req.scope).trim().slice(0, 300);
+  if (r < 0) return { ok: false, err: 'server', msg: '〈流程表〉找不到這一步，請重新整理' };
+  var c = T.col, o = [String(T.v[r][c['執行者']] || ''), String(T.v[r][c['協作範圍']] || '')], by = who.name || ownerName_();
+  if (req.proj) {
+    var p = String(req.proj), A = SpreadsheetApp.getActive().getSheetByName('Agent 協作'), hit = flEx_().filter(function (x) { return x.p === p && x.at === key; })[0];
+    if (!A) throw new Error('請先建立〈Agent 協作〉');
+    if (req.clear) { if (hit) A.deleteRow(hit.r); }
+    else if (hit) A.getRange(hit.r, 5, 1, 2).setValues([[who2, flLit_(scope)]]);
+    else { var a = new Array(AG4H_.length).fill(''); a[0] = '標籤'; a[1] = 'X' + Utilities.getUuid(); a[2] = now9_(); a[3] = flLit_(p); a[4] = who2; a[5] = flLit_(scope); a[6] = key; addRows_(A, [a]); }
+    logRows9_(by, 'flow', key, p, [{ f: '執行者（只改這個專案）', before: hit ? (hit.ai ? FL_AI : FL_HUMAN) : '', after: req.clear ? '' : who2 }], false);
+  } else {
+    T.sh.getRange(r + 1, c['執行者'] + 1).setValue(who2); T.sh.getRange(r + 1, c['協作範圍'] + 1).setValue(flLit_(scope));
+    logRows9_(by, 'flow', key, String(T.v[r][c['名稱']]), [{ f: '執行者', before: o.join('｜'), after: who2 + '｜' + scope }], false);
+  }
+  SpreadsheetApp.flush();
+  return { ok: true, ex: flEx_() };
+}
