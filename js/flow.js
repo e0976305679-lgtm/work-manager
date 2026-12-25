@@ -63,7 +63,7 @@ function offMark(d){var o=C.offReason(d);return o?' <span class="offwarn" title=
 
 /* ---------------- 模板 ---------------- */
 function stepMap(){var m={};(APP.steps||[]).forEach(function(s){(m[s.cat]=m[s.cat]||[]).push(s);});Object.keys(m).forEach(function(k){m[k].sort(function(a,b){return a.no-b.no;});});return m;}
-function tplOf(cat,no){var a=stepMap()[cat]||[];for(var i=0;i<a.length;i++)if(a[i].no===no)return a[i];return null;}
+function tplOf(cat,no){var a=stepMap()[cat]||[];for(var i=0;i<a.length;i++)if(a[i].no===no)return a[i];return (APP.stepsOff||[]).filter(function(s){return s.cat===cat&&s.no===no;})[0]||null;}
 function tplHrs(cat,no){var s=tplOf(cat,no);return (s&&s.hrs!=null)?+s.hrs:null;}
 function kindOf(s){return (s&&s.kind)||'執行';}
 function waitOf(s){return (s&&s.wait!=null)?+s.wait:0;}
@@ -87,7 +87,13 @@ function instances(){
   return out;
 }
 function instByKey(key){var r=null;instances().forEach(function(i){if(i.key===key)r=i;});return r;}
+/* 流程改過以後：新加的步驟不套用到記在「不套用的專案」的舊專案；停用的步驟只有做過的專案還看得到 */
 function stepsForInst(inst){
+  var has={}; inst.tasks.forEach(function(t){if(t.stp!=null)has[t.stp]=1;});
+  return rangeSteps(inst).filter(function(s){return has[s.no]||(s.not||[]).indexOf(inst.name)<0;})
+    .concat((APP.stepsOff||[]).filter(function(s){return s.cat===inst.cat&&has[s.no];})).sort(function(a,b){return a.no-b.no;});
+}
+function rangeSteps(inst){
   var sm=stepMap()[inst.cat]||[];
   if(C.isBundleProj(inst.cat,inst.name)){var br=C.bundleRulesOf(inst.cat); return sm.filter(function(s){return br.some(function(r){return s.no>=r.a&&s.no<=r.b;});});}
   var m=C.ruleOfProject(inst.cat,inst.name);
@@ -612,9 +618,9 @@ function topLoad(){
      +'<details class="v16-lall"><summary>全部 '+rules.length+' 種 ▾</summary><div class="v16-lpop">'+rules.map(lb).join('')+'</div></details></div>'
      :'<div class="v16-ld">〈週期任務〉裡沒有「事件起跑循環」規則。</div>')
    +'</div>';
-  var doneN=doneTotal();
-  h+='<div class="v16-qc q5"><div class="v16-qh"><span class="v16-qn">⑤ 過去完成了什麼？</span>'+T(5)+'</div>'
-   +'<div class="v16-num">'+doneN+'</div><div class="v16-sub">累積已完成的子任務</div></div>';
+  h+='<div class="v16-qc q5"><div class="v16-qh"><span class="v16-qn">⑤ 工作流程要調整嗎？</span>'+T(5)+'</div>'
+   +'<div class="v16-sub">新增一種專案，或修改現有的步驟和順序</div>'
+   +'<button type="button" class="v16-btn dark v16-end" data-flowedit>＋ 新增專案循環</button></div>';
   return h+'</div>';
 }
 
@@ -1311,5 +1317,14 @@ if(typeof window.draw==='function'){var _d=window.draw;window.draw=function(){va
 
 window.V17F={dashRowHTML:dashRowHTML, instByKey:instByKey, refresh:refresh, dashWire:dashWire, nodeByKeyG:nodeByKeyG, skipStep:skipStep, tplHrs:tplHrs, canNewRound:canNewRound, stepsForInst:stepsForInst, setEnd:setEnd, closeInst:closeInst, instances:instances, rankOf:rankOf};
 window.V16F={FLOW:FLOW, rankOf:rankOf, instances:instances};
-window.FLOWAPI={dayPanel:function(day,tab){FLOW.day=day;FLOW.dtab=tab||'land';FLOW.pick=null;FLOW.resch=null;return dayPanel(day);}, wire:wire, FLOW:FLOW, spanOf:spanOf, landNode:landNode, stepMap:stepMap, tplOf:tplOf, tplHrs:tplHrs, kindOf:kindOf, waitOf:waitOf, isWaitKind:isWaitKind, applyPast:applyPast, refresh:refresh, instances:instances, baseName:baseName, renderFlow:renderFlow};
+/* 另存新專案後「要現在開始嗎」：排入第一步 */
+function startRule(name,day){
+  var r=eventRules().filter(function(y){return y.name===name;})[0], tp=r&&firstStep(r); if(!tp)return;
+  var nm=(window.V9&&window.V9.defName)?window.V9.defName(r.name,day):r.name+'（'+day+'）';
+  withPastChoice({day:day,name:tp.no+'. '+tp.name,proj:nm,e:spanOf(tp,day).e},function(mode){
+    var k=launchEvent(r,day,mode,nm); if(!k)return;
+    FLOW.open=k;FLOW.openIn='cal';FLOW.resch=null;FLOW.mon=day.slice(0,7);refresh();
+    if(window.V19)window.V19.toast('已排入「'+nm+'」第一步，記得按【儲存】',5000);});
+}
+window.FLOWAPI={startRule:startRule,dayPanel:function(day,tab){FLOW.day=day;FLOW.dtab=tab||'land';FLOW.pick=null;FLOW.resch=null;return dayPanel(day);}, wire:wire, FLOW:FLOW, spanOf:spanOf, landNode:landNode, stepMap:stepMap, tplOf:tplOf, tplHrs:tplHrs, kindOf:kindOf, waitOf:waitOf, isWaitKind:isWaitKind, applyPast:applyPast, refresh:refresh, instances:instances, baseName:baseName, renderFlow:renderFlow};
 })();

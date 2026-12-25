@@ -1944,3 +1944,5 @@ html[data-theme] .v21-path,.v21-path{border-radius:6px;}
 body[data-view="agent"] .wrap>.bar-top,body[data-view="agent"] #expLog{display:none!important}
 @media(max-width:1000px){html[data-theme] #dashTabs .tabtrack button[data-v]{padding:12px 8px 12px 31px;gap:5px}#dashTabs .v16-tt b{font-size:14px}}
 @media(max-width:460px){html[data-theme] #v19m .m-nav:has([data-pg=agent]) button{padding:0 8px;gap:3px}}
+
+html[data-theme] #v19m button.m-flowedit{display:block;width:calc(100% - 32px);min-height:44px;margin:10px 16px;border:1.5px dashed var(--ink,#85372F);border-radius:12px;background:transparent;color:var(--ink,#85372F);font:inherit;font-weight:700;font-size:15px;cursor:pointer}

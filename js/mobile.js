@@ -350,6 +350,7 @@ function calHTML(){
   h+='<div class="m-ctl"><div class="m-seg" role="group" aria-label="顯示方式"><button type="button" data-cmode="due" class="'+(M.cal.mode==='due'?'on':'')+'" aria-pressed="'+(M.cal.mode==='due')+'">到期</button>'
     +'<button type="button" data-cmode="span" class="'+(M.cal.mode==='span'?'on':'')+'" aria-pressed="'+(M.cal.mode==='span')+'">期間</button></div>'
     +'<button type="button" class="m-sw" role="switch" aria-checked="'+M.cal.done+'" data-act="cdone">顯示已完成<span class="k"></span></button></div>';
+  if(!isView()&&mode()==='edit')h+='<button type="button" class="m-flowedit" data-flowedit>＋ 新增專案循環</button>';
   var dueT=all.filter(function(t){return t.e===T&&t.st!=='已完成'&&t.st!=='暫停';}).length, ovT=all.filter(function(t){return t.st==='逾期';}).length;
   h+='<div class="m-today"><span class="a">今天 '+md(T)+'</span><span>到期 <b>'+dueT+'</b></span><span style="color:#B43E32">逾期 <b>'+ovT+'</b></span>'+(isView()?'':'<span style="margin-left:auto;color:var(--mmute)">點日期看當天</span>')+'</div>';
   h+='<div class="m-wk" aria-hidden="true">'+WD.split('').map(function(w,i){return '<span'+(i===0?' style="color:#B43E32"':(i===6?' style="color:#3F63A8"':''))+'>'+w+'</span>';}).join('')+'</div>';

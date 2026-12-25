@@ -187,8 +187,7 @@ const SCRIPTS={
     {sel:'#v16QF .q4 .v16-lq',ic:'play',tx:'選一個類別按下去',sub:'找不到就點「全部 16 種 ▾」',on:'click',within:'[data-launch]'},
     {sel:nameOk,ic:'tap',tx:'確認專案名稱，按「確定」',on:'click',wait:15000}]},
   5:{view:'flow',steps:[
-    {sel:'#tglDone',ic:'tap',tx:'按這裡，讓已完成的也顯示在日曆上',on:'click'},
-    {sel:'#flowPanel .calnav [data-mv="-1"]',ic:'cal',tx:'往回翻，看上個月完成了什麼',on:'click'}]},
+    {sel:'#v16QF [data-flowedit]',ic:'tap',tx:'按這裡，新增或修改專案的步驟',sub:'輸入專案名稱會自動帶出最接近的步驟；按【儲存】才會更換',on:'click'}]},
   6:{view:'gantt',changes:true,steps:[
     {sel:'#v16OnlyOver',ic:'tap',tx:'按這裡，只看逾期的任務',on:'click'},
     {sel:()=>firstVis('#content .row.proj'),ic:'tap',tx:'點專案列，展開子任務',on:'click'},

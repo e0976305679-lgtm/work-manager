@@ -5,6 +5,7 @@
 - `css/app.css`：全部樣式
 - `js/base.js` 甘特圖底層、`js/data.js` 資料與儲存、`js/flow.js` 日曆排程、`js/gantt-drag.js` 拖曳改日期、`js/planner.js` 週期任務與 AI 交辦、`js/templates.js` 範本
 - `js/home.js` 首頁、`js/overview.js` 專案總覽、`js/weekly.js` 週報、`js/cloud.js` 登入與暫存、`js/mobile.js` 手機版、`js/entrance.js` 過場、`js/subscribe.js` 主管訂閱
+- `js/flow-edit.js` 新增專案循環（改流程的步驟和順序）
 - `js/library.js` 資料庫、`js/gantt-view.js` 甘特圖顯示、`js/agent.js` Agent 協作
 - `assets/`：圖片，和用到才載的外部套件（xlsx.js、msgreader.js）
 - `apps-script/Code.gs`：後台程式

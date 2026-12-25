@@ -2215,10 +2215,13 @@ function flMount_(txt, cat, map) {
 function flToday_() { return Utilities.parseDate(Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd') + ' 00:00:00', 'Asia/Taipei', 'yyyy-MM-dd HH:mm:ss'); }
 function flFix_(tx, T, r, col, fixes) {
   var t = txt9_(T.v[r - 1][col]);
-  fixes.slice().sort(function (a, b) { return b.at - a.at; }).forEach(function (f) {
-    if (t.substr(f.at, f.from.length) !== f.from) throw new Error('說明文字剛剛被改過，請重新整理再試');
-    t = t.slice(0, f.at) + f.to + t.slice(f.at + f.from.length);
+  var by = {}, k = -1; fixes.forEach(function (f) { by[f.k] = f; });
+  t = t.replace(/第\s*(\d+)\s*步|#\s?(\d+)(?!\d)/g, function (m) {                  // 第 k 個提到步驟號的地方（跟網頁同一個算法）
+    var f = by[++k]; if (!f) return m;
+    if (f.from !== m) throw new Error('說明文字剛剛被改過，請重新整理再試');
+    f.done = 1; return String(f.to);
   });
+  if (fixes.some(function (f) { return !f.done; })) throw new Error('說明文字剛剛被改過，請重新整理再試');
   return t;
 }
 function flow_(req, who) {
@@ -2449,4 +2452,31 @@ function flLabel_(req, who) {
   }
   SpreadsheetApp.flush();
   return { ok: true, ex: flEx_() };
+}
+/* 上線前自我檢查：只能在試算表的副本上跑（檔名要有「副本」或「測試」）。真的搬一次步驟、停用、恢復，再換回來，最後逐格比對 */
+function testFlow() {
+  var ss = SpreadsheetApp.getActive(); if (!/副本|測試|copy/i.test(ss.getName())) throw new Error('這個檢查只能在副本上跑，正式檔沒有動');
+  if (stageInfo_()) writePayload_('', '', '', 0);
+  var who = { name: '測試', email: '' }, log = [], dump = function () {
+    SpreadsheetApp.flush();
+    return ['流程表', '任務主表', L9.TPL, L9.SKILL].map(function (n) { var g = ss.getSheetByName(n).getDataRange(), f = g.getFormulasR1C1(); return g.getDisplayValues().map(function (r, i) { return r.join('\u0001') + '\u0002' + f[i].join('\u0001'); }).join('\n').replace(/[\s\u0001\u0002]+$/, ''); });
+  };
+  var get = function (cat) { return flRows_(flTable_(), cat, '步驟').filter(function (x) { return !x.off; }).sort(function (a, b) { return a.no - b.no; }).map(function (x) { return flBase_(tbl9_(L9.STEPS), x); }); };
+  var run = function (o, t) { var r = flow_(o, who); if (!r.ok) throw new Error(t + '：' + r.msg); log.push('✓ ' + t + (r.stat ? '（任務 ' + r.stat.tasks + ' 筆、掛載 ' + r.stat.mounts + ' 處）' : '')); };
+  flTable_(); var s0 = dump(), same = function (t) { var s1 = dump(); s0.forEach(function (x, i) { if (x !== s1[i]) throw new Error(t + '：第 ' + (i + 1) + ' 張表和原本不一樣'); }); log.push('✓ ' + t); };
+  ['貼文發布', '季活動(Q2·Q3·Q4)'].forEach(function (cat) {
+    var a = get(cat), b = a.slice(); b.splice(1, 0, b.pop());
+    run({ do: 'save', cat: cat, base: a, steps: b, apply: [] }, cat + '：最後一步搬到第 2 步');
+    a = get(cat); b = a.slice(); b.push(b.splice(1, 1)[0]);
+    run({ do: 'save', cat: cat, base: a, steps: b, apply: [] }, cat + '：搬回最後');
+  });
+  same('搬來搬去之後，流程表、任務主表、範本庫、Skill庫和原本逐格相同');
+  var c = get('貼文發布'), gone = c[5];
+  run({ do: 'save', cat: '貼文發布', base: c, steps: c.filter(function (x) { return x !== gone; }), apply: [] }, '停用第 6 步');
+  var d = get('貼文發布'), e = d.slice(); gone.no = 5.1; e.splice(5, 0, gone);
+  run({ do: 'save', cat: '貼文發布', base: d, steps: e, apply: [] }, '恢復第 6 步');
+  same('停用再恢復之後，和原本逐格相同');
+  run({ do: 'new', name: '自我檢查用', src: '貼文發布', steps: get('貼文發布') }, '另存新專案');
+  if (get('自我檢查用').length !== c.length) throw new Error('另存的步驟數不對');
+  log.push('全部通過，可以上線'); console.log(log.join('\n')); return log.join('\n');
 }

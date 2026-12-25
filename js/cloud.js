@@ -217,7 +217,7 @@ function reload(){
   }).catch(function(e){Lh.hide();toast('讀取失敗：'+(e.message||e),5000);});
 }
 function quietReload(){
-  if(!S.inSys||S.saving||S.loading||document.hidden)return;
+  if(!S.inSys||S.saving||S.loading||document.hidden||(window.FlowEdit&&window.FlowEdit.isOpen()))return;
   if(Date.now()-S.lastLoad<5*60*1000)return;
   if(D().pending().total||anyOverlay()||(window.V19M&&window.V19M.draftNote()))return;
   api('load',loadArgs({noStage:true})).then(function(r){ if(r&&r.ok&&!D().pending().total&&!anyOverlay()){loadRes(r,{});fetchRest();} }).catch(function(){});

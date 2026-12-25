@@ -135,7 +135,7 @@ function parseMainGrid(G,warn){
 function parseSteps(G,warn){
   if(!G){warn.push('找不到〈循環步驟表〉，流程卡與推測會停用。');return [];}
   var hi=findHeader(G,['類別','步驟號']); if(hi<0){warn.push('〈循環步驟表〉找不到表頭（類別／步驟號）。');return [];}
-  var C=mapCols(G.rows[hi],{cat:['類別'],no:['步驟號'],nm:['步驟名稱'],hrs:['預估工時'],wait:['等待天數'],kind:['節點類型'],sop:['SOP'],url:['網址・路徑'],step:['步驟'],prm:['提示詞／指令'],hand:['交棒'],ref:['參考'],wt:['週期類型'],wd:['週幾/每月幾號']});/*v21*/
+  var C=mapCols(G.rows[hi],{cat:['類別'],no:['步驟號'],nm:['步驟名稱'],hrs:['預估工時'],wait:['等待天數'],kind:['節點類型'],sop:['SOP'],url:['網址・路徑'],step:['步驟'],prm:['提示詞／指令'],hand:['交棒'],ref:['參考'],wt:['週期類型'],wd:['週幾/每月幾號'],exec:['執行者'],scope:['協作範圍'],not:['不套用的專案']});/*v21*/
   var out=[];
   for(var i=hi+1;i<G.rows.length;i++){
     var r=G.rows[i]||[]; var cat=C.cat>=0?nz(r[C.cat]).trim():''; var no=C.no>=0?numOf(r[C.no]):null;
@@ -143,7 +143,7 @@ function parseSteps(G,warn){
     var kind=C.kind>=0?nz(r[C.kind]).trim():''; 
     if(kind&&KNOWN_KIND.indexOf(kind)<0){warn.push('〈循環步驟表〉「'+cat+'」第 '+no+' 步的節點類型「'+kind+'」系統不認得，先當成「執行」。');kind='執行';}
     out.push({cat:cat,no:no,name:C.nm>=0?nz(r[C.nm]).trim():'',hrs:C.hrs>=0?numOf(r[C.hrs]):null,wait:C.wait>=0?numOf(r[C.wait]):null,kind:kind||'執行',sop:C.sop>=0?nz(r[C.sop]).replace(/\r\n?/g,'\n').replace(/^\s+|\s+$/g,''):''});
-    (function(o){var tx=function(k){return C[k]>=0?nz(r[C[k]]).replace(/\r\n?/g,'\n').replace(/^\s+|\s+$/g,''):'';};o.url=C.url>=0?tx('url'):o.sop;o.step=tx('step');o.prm=tx('prm');o.hand=tx('hand');o.ref=tx('ref');if(C.sop<0)o.sop=o.url||o.step||o.prm||o.ref||'';o.wt=tx('wt');o.wd=tx('wd').split(/[^\d]+/).filter(Boolean).map(Number);})(out[out.length-1]);/*v21*/
+    (function(o){var tx=function(k){return C[k]>=0?nz(r[C[k]]).replace(/\r\n?/g,'\n').replace(/^\s+|\s+$/g,''):'';};o.url=C.url>=0?tx('url'):o.sop;o.step=tx('step');o.prm=tx('prm');o.hand=tx('hand');o.ref=tx('ref');if(C.sop<0)o.sop=o.url||o.step||o.prm||o.ref||'';o.wt=tx('wt');o.wd=tx('wd').split(/[^\d]+/).filter(Boolean).map(Number);o.wdTxt=tx('wd');o.exec=tx('exec');o.scope=tx('scope');o.not=tx('not').split('；').filter(Boolean);})(out[out.length-1]);/*v21*/
   }
   return out;
 }
@@ -253,11 +253,11 @@ function parseAll(wb){
   var G=sheetGrid(wb,'任務主表'); if(!G)throw new Error('找不到〈任務主表〉工作表。');
   var main=parseMainGrid(G,warn);
   var opts=parseSettings(sheetGrid(wb,'設定'));
-  var steps=parseSteps(sheetGrid(wb,'循環步驟表'),warn);
+  var steps=parseSteps(sheetGrid(wb,'循環步驟表'),warn), gOff=sheetGrid(wb,'停用步驟'), stepsOff=gOff?parseSteps(gOff,[]):[];
   var hol=parseHolidays(sheetGrid(wb,'假日表'),warn);
   var rules=parseRules(sheetGrid(wb,'週期任務'),steps,opts,warn);
   var tpl=parseTpls(sheetGrid(wb,'範本庫'),warn);
-  return {main:main,opts:opts,steps:steps,hol:hol,rules:rules,tpl:tpl,warn:warn};
+  return {main:main,opts:opts,steps:steps,stepsOff:stepsOff,hol:hol,rules:rules,tpl:tpl,warn:warn};
 }
 
 /* ---------------- 全域狀態 ---------------- */
@@ -271,6 +271,7 @@ window.APP=APP;
 function stepName(t){
   if(!t.cat||t.stp==null)return '';
   for(var i=0;i<APP.steps.length;i++){var s=APP.steps[i];if(s.cat===t.cat&&s.no===t.stp)return s.name;}
+  var off=(APP.stepsOff||[]).filter(function(s){return s.cat===t.cat&&s.no===t.stp;})[0]; if(off)return off.name;
   return t.stp===CLOSE_STEP?'（提前結案）':'⚠步驟號不存在';
 }
 /* 任務主表 M 欄：暫停 → 已完成 → 卡關對象 → 進度0且同類別同專案前面步驟未完成 → 逾期 → 進行中 → 未開始 */
@@ -814,7 +815,7 @@ function wbFromSheets(sheets){
 function loadWb(wb,src){
   var P=parseAll(wb);
   if(!P.main.tasks.length)throw new Error('〈任務主表〉沒有任何子任務。');
-  HOL=P.hol; APP.parsed=P; APP.rules=P.rules; APP.steps=P.steps; APP.opts=P.opts; APP.warn=P.warn; APP.deleted=[];
+  HOL=P.hol; APP.parsed=P; APP.rules=P.rules; APP.steps=P.steps; APP.stepsOff=P.stepsOff||[]; APP.opts=P.opts; APP.warn=P.warn; APP.deleted=[];
   APP.tpl=P.tpl.items.map(tplCopy);
   APP.src=src;
   window.DASH={recur:P.rules,steps:P.steps,opts:P.opts,holidays:Object.keys(HOL).map(function(d){return {d:d,n:HOL[d]};})};
