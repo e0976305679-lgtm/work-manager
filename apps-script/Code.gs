@@ -10,12 +10,14 @@
 var CFG = {
   CLIENT_ID: '246482775527-4jfjrv3f2iqmb72qqussl5aj1fgg0dps.apps.googleusercontent.com',
   SESSION_DAYS: 30,
-  READ_SHEETS: ['任務主表', '設定', '循環步驟表', '假日表', '週期任務', '範本庫', '短名', 'Skill庫', '商品更新', 'Agent Memory'],
+  CORE: ['任務主表', '設定', '循環步驟表', '假日表', '週期任務', '短名'],     // 登入先給這幾張
+  REST: ['範本庫', 'Skill庫', '商品更新', 'Agent Memory'],                     // 畫面出來後在背景補
+  LOG: '操作紀錄', LOG_DAYS: 7, LIB_DAYS: 183, TPL_MAX: 3000,
   ACC: '帳號', STAGE: '暫存區', STAGE_DATA: '暫存資料', NOTES: '主管意見',
   CHUNK: 40000,
   SITE: 'https://e0976305679-lgtm.github.io/work-manager/',
   LOGO: 'https://e0976305679-lgtm.github.io/work-manager/mail-logo.png',
-  SUB: '訂閱', BAK: '合併前備份'
+  SUB: '訂閱'
 };
 
 /* setup() 第一次執行時寫進〈帳號〉頁的名單。存放庫裡永遠留空，只在貼進 Apps Script 時填。
@@ -31,15 +33,17 @@ function setup() {
     acc.getRange(2, 1, SEED_ACCOUNTS.length, 3).setValues(SEED_ACCOUNTS);
   }
   acc.getRange('B2:B200').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['編輯', '檢視'], true).build());
-  sheet_(CFG.STAGE, ['時間', '裝置', '帳號', '動作', '專案', '子任務', '欄位', '原值', '新值', '狀態'])
+  if (!newTabs_()) sheet_(CFG.STAGE, ['時間', '裝置', '帳號', '動作', '專案', '子任務', '欄位', '原值', '新值', '狀態'])
     .getRange('A2:A').setNumberFormat('yyyy/mm/dd hh:mm:ss');
   var sd = sheet_(CFG.STAGE_DATA, ['未儲存變更的完整內容（系統用，請勿手改）']);
   sd.hideSheet();
   sheet_(CFG.NOTES, ['意見ID', '時間', '信箱', 'Google 名稱', '專案', '步驟', '子任務', '內容', '回覆對象', '擁有者已讀', '主管已讀'])
     .getRange('B2:B').setNumberFormat('yyyy/mm/dd hh:mm:ss');
   // 專案短名（月曆標籤、甘特圖標題用）：自動縮得不好時，在這頁填一行就會覆蓋
-  var sn = sheet_('短名', ['專案全名（照任務主表的專案欄完整貼上）', '短名（建議 6 個字以內）']);
-  sn.setColumnWidth(1, 420); sn.setColumnWidth(2, 200);
+  if (!newTabs_()) {
+    var sn = sheet_('短名', ['專案全名（照任務主表的專案欄完整貼上）', '短名（建議 6 個字以內）']);
+    sn.setColumnWidth(1, 420); sn.setColumnWidth(2, 200);
+  }
   // 負責人清單：轉成試算表時動態範圍會不見，改成固定範圍
   var set = ss.getSheetByName('設定');
   if (set) {
@@ -114,7 +118,9 @@ function login_(req) {
   cleanSessions_(props);
   var sess = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
   props.setProperty('s_' + hash_(sess), JSON.stringify({ e: email, x: Date.now() + CFG.SESSION_DAYS * 864e5, n: gname }));
-  return { ok: true, sess: sess, me: me_(acc, gname) };
+  var out = { ok: true, sess: sess, me: me_(acc, gname) };
+  if (req.load) { acc.gname = gname; out.data = API.load(req.load, acc); }      // 登入和第一次讀取併成一趟
+  return out;
 }
 function auth_(sess) {
   if (!sess) return null;
@@ -166,13 +172,48 @@ function ser_(v, tz) {
   }
   return v;
 }
-function readSheets_() {
-  var ss = SpreadsheetApp.getActive(), tz = ss.getSpreadsheetTimeZone(), out = [];
-  CFG.READ_SHEETS.forEach(function (n) {
-    var sh = ss.getSheetByName(n); if (!sh) return;
-    var vals = sh.getDataRange().getValues();
-    for (var r = 0; r < vals.length; r++) for (var c = 0; c < vals[r].length; c++) vals[r][c] = ser_(vals[r][c], tz);
-    out.push({ name: n, values: vals });
+/* ---- v20：分頁整併。程式一律用舊的表名讀，這裡把 12 頁的新版面換回舊欄位；沒有〈流程表〉時就照舊讀 ---- */
+var TC_ = {};                                                   // 同一次執行裡，每張表只讀一次
+function newTabs_() { return !!SpreadsheetApp.getActive().getSheetByName('流程表'); }
+function raw_(name) {
+  if (TC_[name] !== undefined) return TC_[name];
+  var sh = SpreadsheetApp.getActive().getSheetByName(name); if (!sh) return TC_[name] = null;
+  var v = sh.getDataRange().getValues(), n = v.length;
+  while (n > 1 && v[n - 1].every(function (x) { return x === '' || x == null; })) n--;     // 尾巴的空白列不傳
+  return TC_[name] = v.slice(0, n);
+}
+/* 找表頭列，回傳 [{欄名: 值}] */
+function objs_(v, need) {
+  for (var r = 0; v && r < Math.min(12, v.length); r++) {
+    var h = v[r].map(k9_);
+    if (need.every(function (n) { return h.indexOf(n) >= 0; })) return v.slice(r + 1).map(function (x) { var o = {}; h.forEach(function (k, i) { if (k && o[k] == null) o[k] = x[i]; }); return o; });
+  }
+  return [];
+}
+var OLD_ = {
+  '循環步驟表': function () {
+    var H = ['類別', '步驟號', '名稱', '對照鍵（勿動）', '預估工時', '等待天數', '節點類型', '網址・路徑', '步驟', '提示詞／指令', '交棒', '參考', '週期類型', '週幾/每月幾號'];
+    return [H.map(function (h) { return h === '名稱' ? '步驟名稱' : h; })].concat(objs_(raw_('流程表'), ['列別', '步驟號'])
+      .filter(function (o) { return o['列別'] === '步驟' && !String(o['停用']).trim(); }).map(function (o) { return H.map(function (h) { return o[h]; }); }));
+  },
+  '週期任務': function () {
+    var H = ['名稱', '觸發型態', '週期類型', '週幾/每月幾號', '備註', '類別', '步驟號', '每月合併', '起用日'];
+    return [['任務名稱', '觸發型態', '週期類型', '週幾/每月幾號', '備註', '對應類別', '展開步驟範圍', '每月合併', '起用日']].concat(objs_(raw_('流程表'), ['列別', '步驟號'])
+      .filter(function (o) { return o['列別'] === '規則' && !String(o['停用']).trim(); }).map(function (o) {
+        var g = String(o['步驟號']).trim(), m = /^(\d+)(?:\s*[～~-]\s*(\d+))?$/.exec(g);
+        o['步驟號'] = m ? m[1] + '-' + (m[2] || m[1]) : (g === '全部' ? '' : g);
+        return H.map(function (h) { return o[h]; });
+      }));
+  },
+  '假日表': function () { return [['日期', '名稱']].concat(pair_('假日日期', '假日名稱')); },
+  '短名': function () { return [['專案全名', '短名']].concat(pair_('專案全名（照任務主表的專案欄完整貼上）', '短名（建議6個字以內）')); }
+};
+function pair_(a, b) { return objs_(raw_('設定'), [a, b]).filter(function (o) { return o[a] !== ''; }).map(function (o) { return [o[a], o[b]]; }); }
+function tab_(name) { return OLD_[name] && newTabs_() ? OLD_[name]() : raw_(name); }
+function readSheets_(names) {
+  var tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone(), out = [];
+  names.forEach(function (n) {
+    var v = tab_(n); if (v) out.push({ name: n, values: v.map(function (row) { return row.map(function (x) { return ser_(x, tz); }); }) });
   });
   return out;
 }
@@ -195,27 +236,25 @@ var API = {
       return { ok: true, view: true, preview: preview, me: me_(who, who.gname), owner: ownerName_(),
         sheets: readView_(), notes: preview ? [] : notesFor_(who) };
     }
-    return {
-      ok: true, me: me_(who, who.gname), sheets: readSheets_(),
-      stage: req.noStage ? null : stageInfo_(),
-      tz: ss.getSpreadsheetTimeZone(),
-      notes: notesFor_(who),
-      ai: aiState_(),
-      backupUrl: 'https://docs.google.com/spreadsheets/d/' + ss.getId() + '/export?format=xlsx',
-      sheetUrl: ss.getUrl(),
-      lib9: lib9State_()
+    if (req.part === 'rest') return { ok: true, part: 'rest', sheets: readSheets_(CFG.REST), ai: aiState_(), lib9: lib9State_() };
+    var core = req.part === 'core', out = {
+      ok: true, part: core ? 'core' : 'all', me: me_(who, who.gname), sheets: readSheets_(core ? CFG.CORE : CFG.CORE.concat(CFG.REST)),
+      stage: req.noStage ? null : stageInfo_(), tz: ss.getSpreadsheetTimeZone(), notes: notesFor_(who),
+      backupUrl: 'https://docs.google.com/spreadsheets/d/' + ss.getId() + '/export?format=xlsx', sheetUrl: ss.getUrl(),
+      lib9: core ? { owner: ownerName_(), v9: tplIsV9_(), loading: true } : lib9State_()
     };
+    if (!core) { out.ai = aiState_(); fillBodies_(out.sheets); }           // 舊網頁一次全拿：長範本先補回內文
+    return out;
   },
   /* 每次操作：寫一列以上的紀錄到〈暫存區〉，並更新完整的未儲存內容 */
   stage: function (req, who) {
     needEdit_(who);
     var lock = LockService.getScriptLock(); lock.waitLock(20000);
     try {
-      var ss = SpreadsheetApp.getActive(), st = ss.getSheetByName(CFG.STAGE), now = new Date();
+      var now = new Date();
       var log = (req.log || []).filter(function (r) { return r && r.length; });
       if (log.length) {
-        var rows = log.map(function (r) { return [now, req.device || '', who.email, r[0] || '', r[1] || '', r[2] || '', r[3] || '', clip_(r[4]), clip_(r[5]), '未儲存']; });
-        st.getRange(st.getLastRow() + 1, 1, rows.length, 10).setValues(rows);
+        stageRows_(log.map(function (r) { return [now, req.device || '', who.email, r[0] || '', r[1] || '', r[2] || '', r[3] || '', clip_(r[4]), clip_(r[5]), '未儲存']; }));
       }
       writePayload_(req.payload || '', req.device || '', who.email, req.n || 0);
       if (!req.payload) markStage_('已復原');
@@ -245,6 +284,7 @@ var API = {
       });
       if (conflicts.length) return { ok: false, err: 'conflict', conflicts: conflicts };
       ops.forEach(function (op) {
+        if (op.row > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 100);
         if (op.type === 'new') ensureFormulas_(sh, op.row);
         op.writes.forEach(function (w) { writeCell_(sh.getRange(w.col + op.row), w, tz); });
       });
@@ -340,6 +380,7 @@ var API = {
   /* 第 9 批：資料庫 */
   lib: function (req, who) { needEdit_(who); var lock = LockService.getScriptLock(); lock.waitLock(20000); try { return libSave_(req, who); } finally { lock.releaseLock(); } },
   libAct: function (req, who) { needEdit_(who); var lock = LockService.getScriptLock(); lock.waitLock(20000); try { return libAct_(req, who); } finally { lock.releaseLock(); } },
+  tplBodies: function (req, who) { needEdit_(who); return tplBodies_(); },
   libState: function (req, who) { needEdit_(who); return { ok: true, lib9: lib9State_() }; },
   up: function (req, who) { needEdit_(who); return up9_(req); },
   fget: function (req, who) { needEdit_(who); return fget9_(req); },
@@ -371,9 +412,8 @@ var API = {
 };
 
 /* ======================= 檢視模式與主管意見 ======================= */
-var VIEW_SHEETS = ['任務主表', '設定', '循環步驟表', '假日表', '週期任務', '短名'];
 function readView_() {
-  var out = readSheets_().filter(function (s) { return VIEW_SHEETS.indexOf(s.name) >= 0; });
+  var out = readSheets_(CFG.CORE);
   out.forEach(function (s) {
     if (s.name === '循環步驟表') { stripSop9_(s); return; }
     if (s.name !== '任務主表') return;
@@ -504,11 +544,49 @@ function writePayload_(payload, device, email, n) {
   sd.getRange(1, 2).setValue(JSON.stringify({ at: Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm'), device: device, email: email, n: n }));
 }
 function markStage_(status) {
-  var st = SpreadsheetApp.getActive().getSheetByName(CFG.STAGE);
-  if (!st || st.getLastRow() < 2) return;
-  var rg = st.getRange(2, 10, st.getLastRow() - 1, 1), v = rg.getValues(), hit = false;
+  var L = logTab_(), sh = L.sh, n = sh ? sh.getLastRow() - L.hr : 0; if (n < 1) return;
+  var rg = sh.getRange(L.hr + 1, L.col['狀態'] + 1, n, 1), v = rg.getValues(), hit = false;
   for (var i = 0; i < v.length; i++) if (v[i][0] === '未儲存') { v[i][0] = status; hit = true; }
   if (hit) rg.setValues(v);
+}
+/* 操作紀錄：新版面全部記在〈操作紀錄〉；還沒整併時，任務改動照舊記在〈暫存區〉 */
+function logTab_(lib) {
+  var ss = SpreadsheetApp.getActive(), name = newTabs_() ? CFG.LOG : (lib ? '修改紀錄' : CFG.STAGE), sh = ss.getSheetByName(name), col = {};
+  if (sh) sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].forEach(function (h, i) { col[k9_(h)] = i; });
+  return { sh: sh, hr: 1, col: col, w: sh ? sh.getLastColumn() : 0 };
+}
+function addRows_(sh, rows, text) {
+  if (!rows.length) return;
+  var at = sh.getLastRow() + 1, need = at + rows.length - 1 - sh.getMaxRows();
+  if (need > 0) sh.insertRowsAfter(sh.getMaxRows(), need + 200);
+  var rg = sh.getRange(at, 1, rows.length, rows[0].length);
+  if (text) rg.setNumberFormat('@');
+  rg.setValues(rows);
+}
+var STAGE_COL_ = ['時間', '裝置', '修改者', '動作', '對象', '名稱', '欄位', '改前', '改後', '狀態'];
+function stageRows_(rows) {
+  var L = logTab_(); if (!L.sh) return;
+  if (newTabs_()) rows = rows.map(function (r) {
+    var o = new Array(L.w).fill(''); STAGE_COL_.forEach(function (k, i) { o[L.col[k]] = r[i]; }); o[L.col['類型']] = '任務改動'; return o;
+  });
+  addRows_(L.sh, rows);
+}
+/* 每天清一次〈操作紀錄〉：任務改動（含未儲存）留 7 天；待確認滿 7 天改標「逾期未確認」；SOP／範本／Skill 等修改留半年 */
+function purgeLog_(now) {
+  if (!newTabs_()) return 0;
+  var L = logTab_(), sh = L.sh, n = sh ? sh.getLastRow() - 1 : 0; if (n < 1) return 0;
+  now = now || new Date();
+  var day = function (d) { return Utilities.formatDate(new Date(now.getTime() - d * 864e5), 'Asia/Taipei', 'yyyy-MM-dd HH:mm'); };
+  var short = day(CFG.LOG_DAYS), long = day(CFG.LIB_DAYS), v = sh.getRange(2, 1, n, L.w).getValues(), del = [];
+  v.forEach(function (r, i) {
+    var t = r[L.col['時間']], at = t instanceof Date ? Utilities.formatDate(t, 'Asia/Taipei', 'yyyy-MM-dd HH:mm') : String(t).replace(/\//g, '-').slice(0, 16);
+    if (!at) return;
+    if (r[L.col['類型']] === '任務改動' ? at < short : at < long) del.push(i + 2);
+    else if (r[L.col['狀態']] === '待確認' && at < short) sh.getRange(i + 2, L.col['狀態'] + 1).setValue('逾期未確認');
+  });
+  for (var e = del.length - 1; e >= 0;) { var b = e; while (b > 0 && del[b - 1] === del[b] - 1) b--; sh.deleteRows(del[b], e - b + 1); e = b - 1; }
+  var st = stageInfo_(); if (st && st.at && st.at < short) writePayload_('', '', '', 0);      // 未儲存滿 7 天：自動捨棄
+  return del.length;
 }
 
 /* ======================= 每天早上 8 點：今日待辦＋已逾期（只寄給擁有者） ======================= */
@@ -560,6 +638,7 @@ function addD_(s, n) { var t = new Date(s + 'T12:00:00Z'); t.setUTCDate(t.getUTC
    只在工作天寄：週六日和〈假日表〉的日子不寄。test＝不管哪一天，立刻寄一封標「測試」的 */
 function dailyDigest(test) {
   test = test === true;
+  if (!test) { var lk = LockService.getScriptLock(); if (lk.tryLock(20000)) try { purgeLog_(); } catch (e) { console.error(e); } finally { lk.releaseLock(); } }
   if (test) return dailyDigest_(true);                       // 手動測試：出錯就直接顯示在編輯器
   try { if (dailyDigest_(false) === '已寄出') okMark_('daily'); }
   catch (e) { failAlert_('daily', e); }                     // 排程：出錯寄通知給擁有者（第 8 批）
@@ -873,8 +952,7 @@ function testWeekly() { return weeklyReport({ test: true }); }
 
 /* ---- 步驟箭頭：照網頁版（流程卡 chain、手機版專案卡箭頭）在雲端算一次 ---- */
 function wkGrid_(name, need) {
-  var sh = SpreadsheetApp.getActive().getSheetByName(name); if (!sh) return null;
-  var v = sh.getDataRange().getValues();
+  var v = tab_(name); if (!v) return null;
   for (var r = 0; r < Math.min(15, v.length); r++) {
     var h = v[r].map(function (x) { return String(x).replace(/\s/g, ''); });
     if (need.every(function (k) { return h.indexOf(k) >= 0; })) return { col: function (names) { for (var i = 0; i < names.length; i++) { var j = h.indexOf(names[i]); if (j >= 0) return j; } return -1; }, rows: v.slice(r + 1) };
@@ -898,7 +976,7 @@ function wkFlow_(today) {
     R.rows.forEach(function (r) {
       var g = function (i) { return i >= 0 ? String(r[i] == null ? '' : r[i]).trim() : ''; };
       var x = { name: g(n), trig: g(tg), type: g(ty), day: parseFloat(g(dc)), cat: g(ca), rng: g(rg), bundle: /^(是|y|yes|true|1|✓|v)$/i.test(g(bu)) }; if (!x.name) return;
-      var ok = ['單日到期', '日期起跑循環', '事件起跑循環'].indexOf(x.trig) >= 0 && ['每週', '每月', '每月第N工作天', '每季', '遇到才開始'].indexOf(x.type) >= 0;
+      var ok = ['單日到期', '日期起跑循環', '事件起跑循環', '整月循環'].indexOf(x.trig) >= 0 && ['每週', '每月', '每月第N工作天', '每季', '遇到才開始'].indexOf(x.type) >= 0;
       if (ok && !(x.trig === '事件起跑循環' || x.type === '遇到才開始')) { var L = LIM[x.type]; if (isNaN(x.day) || x.day !== Math.floor(x.day) || x.day < L[0] || x.day > L[1]) ok = false; }
       var sm = steps[x.cat] || []; if (ok && !sm.length) ok = false;
       if (ok && x.rng) {
@@ -1213,9 +1291,8 @@ var HOL_ = null;
 function holidays_() {
   if (HOL_) return HOL_;
   HOL_ = {};
-  var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName('假日表'); if (!sh) return HOL_;
-  var tz = ss.getSpreadsheetTimeZone();
-  sh.getDataRange().getValues().forEach(function (r) {
+  var tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone();
+  (tab_('假日表') || []).forEach(function (r) {
     var x = r[0], k = x instanceof Date ? Utilities.formatDate(x, tz, 'yyyy-MM-dd') : (/^\d{4}-\d{2}-\d{2}/.test(String(x)) ? String(x).slice(0, 10) : '');
     if (k) HOL_[k] = String(r[1] || '假日');
   });
@@ -1230,7 +1307,10 @@ var SUB_HDR = ['信箱', '名稱', '類型', '啟用', '星期（1＝週一）',
 var SUB_TIMES = (function () { var a = []; for (var h = 10; h <= 18; h++) ['00', '30'].forEach(function (m) { var x = (h < 10 ? '0' : '') + h + ':' + m; if (x >= '10:30' && x <= '18:00') a.push(x); }); return a; })();
 var SUB_DEF = { daily: { time: '11:00' }, weekly: { wd: 2, time: '16:00', below: 'back' } };   // 週報：箭頭在最上面，下面放 back＝前 7 天已完成／fwd＝下週預計待辦
 var SUB_KIND = { daily: '每日回報', weekly: '週報' };
+/* 訂閱：新版面在〈帳號〉右半邊（第 7 欄起），還沒整併時是單獨一頁 */
+function subLoc_() { return newTabs_() ? { sh: SpreadsheetApp.getActive().getSheetByName(CFG.ACC), c: 6 } : { sh: SpreadsheetApp.getActive().getSheetByName(CFG.SUB), c: 0 }; }
 function subSheet_() {
+  if (newTabs_()) return subLoc_().sh;
   var sh = sheet_(CFG.SUB, SUB_HDR);
   sh.getRange(1, 1, 1, SUB_HDR.length).setValues([SUB_HDR]).setFontWeight('bold');
   sh.getRange('F:F').setNumberFormat('@'); sh.getRange('J:K').setNumberFormat('@');
@@ -1241,10 +1321,10 @@ function installSub_() {
   ScriptApp.newTrigger('subTick').timeBased().everyMinutes(10).create();
 }
 function subRows_() {
-  var sh = SpreadsheetApp.getActive().getSheetByName(CFG.SUB); if (!sh || sh.getLastRow() < 2) return [];
+  var L = subLoc_(), sh = L.sh; if (!sh || sh.getLastRow() < 2) return [];
   var yes = function (v) { return v === true || /^(是|y|yes|true|1|✓)$/i.test(String(v).trim()); };
   var hm = function (v) { return v instanceof Date ? Utilities.formatDate(v, 'Asia/Taipei', 'HH:mm') : String(v || '').trim(); };
-  return sh.getRange(2, 1, sh.getLastRow() - 1, SUB_HDR.length).getValues().map(function (r, i) {
+  return sh.getRange(2, L.c + 1, sh.getLastRow() - 1, SUB_HDR.length).getValues().map(function (r, i) {
     var kind = String(r[2]).trim() === '每日回報' ? 'daily' : (String(r[2]).trim() === '週報' ? 'weekly' : '');
     return { row: i + 2, email: String(r[0]).trim().toLowerCase(), name: String(r[1]), kind: kind, on: yes(r[3]), wd: +r[4] || 2, time: hm(r[5]),
       back: yes(r[6]), fwd: yes(r[7]), arrows: yes(r[8]), last: String(r[9] || ''), code: String(r[10] || '') };
@@ -1281,13 +1361,13 @@ function subState_(who) {
 function subSave_(who, kind, on, c) {
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
-    var sh = subSheet_(), x = subRows_().filter(function (r) { return r.email === who.email && r.kind === kind; })[0], now = new Date();
+    var sh = subSheet_(), c0 = subLoc_().c, all = subRows_(), x = all.filter(function (r) { return r.email === who.email && r.kind === kind; })[0], now = new Date();
     var vals = [who.email, who.name || '', SUB_KIND[kind], on ? '是' : '否', kind === 'weekly' ? c.wd : '', c.time,
       kind === 'weekly' ? (c.below === 'back' ? '是' : '否') : '', kind === 'weekly' ? (c.below === 'fwd' ? '是' : '否') : '', kind === 'weekly' ? '是' : ''];
-    if (x) { sh.getRange(x.row, 1, 1, 9).setValues([vals]); sh.getRange(x.row, 13).setValue(now); }
+    if (x) { sh.getRange(x.row, c0 + 1, 1, 9).setValues([vals]); sh.getRange(x.row, c0 + 13).setValue(now); }
     else if (on) {
-      var code = Utilities.getUuid().replace(/-/g, '').slice(0, 24), row = sh.getLastRow() + 1;
-      sh.getRange(row, 1, 1, SUB_HDR.length).setValues([vals.concat(['', code, now, now])]);
+      var code = Utilities.getUuid().replace(/-/g, '').slice(0, 24), row = all.reduce(function (m, r) { return Math.max(m, r.row); }, 1) + 1;
+      sh.getRange(row, c0 + 1, 1, SUB_HDR.length).setValues([vals.concat(['', code, now, now])]);
     }
   } finally { lock.releaseLock(); }
 }
@@ -1318,7 +1398,7 @@ function subTick() {
   var lock = LockService.getScriptLock(); if (!lock.tryLock(5000)) return;
   try {
     var now = new Date(), today = Utilities.formatDate(now, 'Asia/Taipei', 'yyyy-MM-dd'), hm = Utilities.formatDate(now, 'Asia/Taipei', 'HH:mm');
-    var sh = SpreadsheetApp.getActive().getSheetByName(CFG.SUB), T = null, list = null;
+    var SL = subLoc_(), sh = SL.sh, T = null, list = null;
     rows.forEach(function (x) {
       if (!subDueOn_(x, today) || x.time > hm) return;
       if (x.last && x.last >= today + ' ' + x.time) return;
@@ -1330,7 +1410,7 @@ function subTick() {
         var m = subMail_(x.kind, subCfg_(x.kind, x), acc, {}, T, list);
         if (!m || !m.subject || !m.html) throw new Error('產生出來的信件內容是空的');
         MailApp.sendEmail({ to: x.email, subject: m.subject, htmlBody: m.html, body: m.plain, name: '工作管理系統' });
-        sh.getRange(x.row, 10).setValue(Utilities.formatDate(now, 'Asia/Taipei', 'yyyy-MM-dd HH:mm'));
+        sh.getRange(x.row, SL.c + 10).setValue(Utilities.formatDate(now, 'Asia/Taipei', 'yyyy-MM-dd HH:mm'));
       } catch (e) {
         console.error('訂閱信寄送失敗', x.email, x.kind, e);
         failAlert_('sub_' + x.kind + '_' + x.email, e, { who: x.name ? x.name + '（' + x.email + '）' : x.email, kind: x.kind });
@@ -1365,99 +1445,9 @@ function unsubscribeByCode(code) {
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     var x = subRows_().filter(function (r) { return r.code === String(code); })[0]; if (!x) return '這個連結已經失效。';
-    var sh = SpreadsheetApp.getActive().getSheetByName(CFG.SUB);
-    sh.getRange(x.row, 4).setValue('否'); sh.getRange(x.row, 13).setValue(new Date());
+    var SL = subLoc_(), sh = SL.sh;
+    sh.getRange(x.row, SL.c + 4).setValue('否'); sh.getRange(x.row, SL.c + 13).setValue(new Date());
     return '已取消「' + SUB_KIND[x.kind] + '」。之後不會再收到這種信。';
-  } finally { lock.releaseLock(); }
-}
-
-/* ======================= 一次性：業績報表改成「每月一個專案」 =======================
-   手動執行 mergeMonthly() 一次：
-   ①〈週期任務〉加「每月合併」欄，業績報表的規則填「是」（之後排入就會掛進「202612業績報表」這種每月專案）
-   ②〈任務主表〉業績報表的每一期改名成每月專案（以前的月份一起併），沒有流程鍵的補上；原本的名稱備份在〈合併前備份〉
-   ③ 狀態欄公式「前面步驟沒做完 → 等待中」改成只看同一個流程鍵（同一條週期任務），每月專案裡的各步驟互不等待
-   ④ 自我檢查：業績報表以外的列，狀態一列都不能變；變了就把公式改回去 */
-function mergeMonthly() { var r = mergeMonthly_('業績報表'); console.log(r); return r; }
-function mergeMonthly_(CAT) {
-  var ss = SpreadsheetApp.getActive(), tz = ss.getSpreadsheetTimeZone(), log = [];
-  var lock = LockService.getScriptLock(); lock.waitLock(30000);
-  try {
-    var st = stageInfo_(); if (st && st.payload) return '暫存區還有未儲存的修改（' + st.at + '），請先在網頁上儲存或捨棄，再執行一次。';
-    // ① 週期任務
-    var rs = ss.getSheetByName('週期任務'), rv = rs.getDataRange().getValues(), rh = -1, rc = {};
-    for (var r = 0; r < Math.min(15, rv.length) && rh < 0; r++) {
-      var nm = rv[r].map(function (x) { return String(x).replace(/\s/g, ''); });
-      if (nm.indexOf('任務名稱') >= 0) { rh = r; nm.forEach(function (n, i) { if (n && rc[n] == null) rc[n] = i; }); }
-    }
-    if (rh < 0 || rc['對應類別'] == null) return '〈週期任務〉找不到表頭（任務名稱、對應類別）';
-    var bc = rc['每月合併'];
-    if (bc == null) { bc = rs.getLastColumn(); rs.getRange(rh + 1, bc + 1).setValue('每月合併').setFontWeight('bold'); }
-    var ruleNames = [];
-    for (r = rh + 1; r < rv.length; r++) {
-      if (String(rv[r][rc['對應類別']]).trim() !== CAT || !String(rv[r][rc['任務名稱']]).trim()) continue;
-      ruleNames.push(String(rv[r][rc['任務名稱']]).trim());
-      if (String(rv[r][bc] || '').trim() !== '是') rs.getRange(r + 1, bc + 1).setValue('是');
-    }
-    log.push('①〈週期任務〉' + ruleNames.length + ' 條' + CAT + '規則標成「每月合併」');
-    // ② 任務主表
-    var sh = ss.getSheetByName('任務主表'), v = sh.getDataRange().getValues(), hr = -1, col = {};
-    for (r = 0; r < Math.min(12, v.length) && hr < 0; r++) {
-      var nn = v[r].map(function (x) { return String(x).replace(/\s/g, ''); });
-      if (nn.indexOf('專案') >= 0 && nn.indexOf('子任務名稱') >= 0) { hr = r; nn.forEach(function (n, i) { if (n && col[n] == null) col[n] = i; }); }
-    }
-    if (hr < 0 || col['流程鍵'] == null || col['狀態'] == null) return '〈任務主表〉找不到表頭（專案、子任務名稱、狀態、流程鍵）';
-    var d = function (x) { return x instanceof Date ? Utilities.formatDate(x, tz, 'yyyy-MM-dd') : (/^\d{4}-\d{2}-\d{2}/.test(String(x || '')) ? String(x).slice(0, 10) : ''); };
-    var cA = col['類別'], cB = col['專案'], cT = col['流程鍵'], cM = col['狀態'], cE = col['子任務名稱'];
-    var before = v.map(function (row) { return row[cM]; });
-    var bak = sheet_(CFG.BAK, ['列號', '類別', '原專案', '原流程鍵', '新專案', '新流程鍵', '時間']), moved = 0, fkAdd = 0, skipped = [], months = {}, bakRows = [];
-    for (r = hr + 1; r < v.length; r++) {
-      if (String(v[r][cA]).trim() !== CAT || !String(v[r][cE]).trim()) continue;
-      var p = String(v[r][cB]).trim(), fk = String(v[r][cT] || '').trim(), f = /^(.*)\|(\d{4}-\d{2}-\d{2})(·\d+)?$/.exec(fk), newFk = '';
-      if (/^\d{6}$/.test(p.slice(0, 6)) && p.slice(6) === CAT) continue;      // 已經是每月專案
-      var base = f ? f[2] : '';
-      if (!f) {
-        var m = /^(?:\d{6})?(.*)（(\d{4}-\d{2}-\d{2})(?:·\d+)?）$/.exec(p);
-        if (m && ruleNames.indexOf(m[1]) >= 0) { base = m[2]; newFk = m[1] + '|' + m[2]; }
-      }
-      if (!base && p === CAT) base = d(v[r][col['開始日']]) || d(v[r][col['預計完成日']]);   // 舊資料的「業績報表」：照開始日的月份歸
-      if (!base) { skipped.push(r + 1); continue; }     // 自己取名、沒有對到規則的業績報表專案：不動
-      var newP = base.slice(0, 4) + base.slice(5, 7) + CAT;
-      if (newP === p && !newFk) continue;
-      bakRows.push([r + 1, CAT, p, fk, newP, newFk || fk, new Date()]);
-      if (newP !== p) { sh.getRange(r + 1, cB + 1).setValue(newP); moved++; }
-      if (newFk) { sh.getRange(r + 1, cT + 1).setValue(newFk); fkAdd++; }
-      months[newP] = 1;
-    }
-    if (bakRows.length) bak.getRange(bak.getLastRow() + 1, 1, bakRows.length, 7).setValues(bakRows);
-    log.push('②〈任務主表〉' + moved + ' 列改成每月專案（' + Object.keys(months).sort().join('、') + '），補流程鍵 ' + fkAdd + ' 列'
-      + (skipped.length ? '；沒有對到規則、沒動的列：' + skipped.join('、') : ''));
-    // ③ 狀態公式
-    var first = hr + 2, nRows = sh.getMaxRows() - hr - 1, mR = sh.getRange(first, cM + 1, nRows, 1), fs = mR.getFormulasR1C1();
-    var tC = 'C' + (cT + 1), old = null, neu = null, changed = 0, runs = [];
-    for (var i = 0; i < fs.length; i++) if (fs[i][0]) { old = fs[i][0]; break; }
-    if (old && old.indexOf('COUNTIFS') >= 0 && old.indexOf(tC + ':') < 0) {
-      var rg = /R(\d+)C1:R(\d+)C1\b/.exec(old), q = old.indexOf('"<100")');
-      if (rg && q > 0) {
-        neu = old.slice(0, q) + '"<100",R' + rg[1] + tC + ':R' + rg[2] + tC + ',IF(R' + 'C' + (cT + 1) + '="","=",R' + 'C' + (cT + 1) + '))' + old.slice(q + 7);
-        var runStart = -1;
-        var flushRun = function (endIdx) { if (runStart < 0) return; runs.push([first + runStart, endIdx - runStart]); sh.getRange(first + runStart, cM + 1, endIdx - runStart, 1).setFormulaR1C1(neu); changed += endIdx - runStart; runStart = -1; };
-        for (i = 0; i < fs.length; i++) { if (fs[i][0] === old) { if (runStart < 0) runStart = i; } else flushRun(i); }
-        flushRun(fs.length);
-      }
-    }
-    log.push(neu ? '③ 狀態公式改成只看同一個流程鍵（' + changed + ' 格）' : '③ 狀態公式不用改（已經改過，或格式不同）');
-    // ④ 自我檢查
-    SpreadsheetApp.flush();
-    var after = sh.getRange(1, cM + 1, v.length, 1).getValues().map(function (x) { return x[0]; }), diffOther = [], diffCat = 0;
-    for (r = hr + 1; r < v.length; r++) {
-      if (String(before[r]) === String(after[r])) continue;
-      if (String(v[r][cA]).trim() === CAT) diffCat++; else diffOther.push(r + 1);
-    }
-    if (diffOther.length && neu) {
-      runs.forEach(function (u) { sh.getRange(u[0], cM + 1, u[1], 1).setFormulaR1C1(old); });
-      log.push('④ ✕ 業績報表以外有 ' + diffOther.length + ' 列狀態變了（' + diffOther.slice(0, 10).join('、') + '），狀態公式已改回原本的');
-    } else log.push('④ 檢查通過：業績報表以外的狀態都沒變；業績報表有 ' + diffCat + ' 列狀態更新（不再互相等待）');
-    return log.join('\n');
   } finally { lock.releaseLock(); }
 }
 
@@ -1568,7 +1558,7 @@ var L9 = {
   SOP: ['網址・路徑', '步驟', '提示詞／指令', '交棒', '參考'],
   TPL_ADD: ['用途說明', '雲端檔案', '檔案資訊', '圖片', '修改者'],
   SKILL_HDR: ['Skill ID', '名稱', '平台', '用途說明', '叫用提示詞', '哪裡找', '掛載步驟', '輸入', '產出', '雲端檔案', '檔案資訊', '雲端備份日期', 'AI 帳號更新日期', '狀態', '備註', '修改者', '最後更新'],
-  LOG_HDR: ['紀錄ID', '時間', '修改者', '類型', '對象', '名稱', '欄位', '改前', '改後', '狀態', '處理時間', '處理者'],
+  LOG_HDR: ['紀錄ID', '時間', '修改者', '類型', '裝置', '動作', '對象', '名稱', '欄位', '改前', '改後', '狀態', '處理時間', '處理者'],
   PU_HDR: ['更新ID', '生效日', '收到日', '主題', '重點', '雲端資料夾', '資料夾資訊', '條文', '網頁', '社群貼文', '廣告', '相關專案', '備註', '修改者', '最後更新'],
   AM_HDR: ['紀錄ID', '子任務名稱', 'Task ID', '執行日期', '執行 Agent', 'SOP / Skill 版本', '審核狀態', 'MD 檔名', '雲端檔案（預覽連結）', '備註', '修改者', '最後更新', '專案'],
   KIND: { sop: 'SOP', tpl: '範本', skill: 'Skill', pu: '商品更新', am: 'Agent Memory' },
@@ -1581,8 +1571,9 @@ function txt9_(v) {
 }
 function now9_() { return Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd HH:mm'); }
 /* 讀一張表：找表頭列、欄位對照（欄名去掉空白） */
+function phys9_(name) { return !newTabs_() ? name : name === L9.STEPS ? '流程表' : name === L9.LOG ? CFG.LOG : name; }
 function tbl9_(name, need) {
-  var sh = SpreadsheetApp.getActive().getSheetByName(name); if (!sh) return null;
+  var sh = SpreadsheetApp.getActive().getSheetByName(phys9_(name)); if (!sh) return null;
   var lr = Math.max(1, sh.getLastRow()), lc = Math.max(1, sh.getLastColumn());
   var v = sh.getRange(1, 1, lr, lc).getValues(), hr = -1;
   need = need || (name.indexOf(L9.STEPS) === 0 ? ['類別', '步驟號'] : name.indexOf(L9.TPL) === 0 ? ['範本ID', '範本名稱'] : null);
@@ -1604,7 +1595,7 @@ function ensureCols9_(T, names) {
   return tbl9_(T.name, T.need);
 }
 function sheet9_(name, hdr) {
-  var sh = sheet_(name, hdr);
+  sheet_(phys9_(name), hdr);
   var T = tbl9_(name);
   return T ? ensureCols9_(T, hdr) : tbl9_(name);
 }
@@ -1633,11 +1624,13 @@ function numTxt9_(x) { var n = parseFloat(x); return isNaN(n) ? String(x || '').
 function rowObj9_(T, r) {
   /* 用原本的欄名回傳（含空白） */
   var out = {}; T.v[T.hr].forEach(function (h, i) { var name = String(h).trim(); if (name && out[name] == null) out[name] = txt9_(T.v[r][i]); });
+  if (T.name === L9.STEPS && out['步驟名稱'] == null) out['步驟名稱'] = out['名稱'];
   return out;
 }
 function findRow9_(kind, T, key) {
   for (var r = T.hr + 1; r < T.v.length; r++) {
     if (kind === 'sop') {
+      if (T.col['列別'] != null && T.v[r][T.col['列別']] !== '步驟') continue;        // 規則列也有步驟號，不能當成步驟
       if (String(T.v[r][T.col['類別']]).trim() + '#' + numTxt9_(T.v[r][T.col['步驟號']]) === key) return r;
     } else if (String(T.v[r][T.col[k9_(L9_DEF[kind].id)]]).trim() === key) return r;
   }
@@ -1670,17 +1663,45 @@ function lastLog9_(kind, key) {
   return null;
 }
 function logRows9_(by, kind, key, name, changes, pend) {
-  var sh = sheet9_(L9.LOG, L9.LOG_HDR).sh, at = now9_(), ids = [];
-  var rows = changes.map(function (c) {
-    var id = 'L' + Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyMMddHHmmss') + Math.floor(Math.random() * 9000 + 1000);
-    ids.push(id);
-    return [id, at, by, L9.KIND[kind], key, name, c.f, clip9_(c.before), clip9_(c.after), pend ? '待確認' : '已生效', '', ''];
-  });
-  if (rows.length) {
-    var rg = sh.getRange(sh.getLastRow() + 1, 1, rows.length, L9.LOG_HDR.length);
-    rg.setNumberFormat('@'); rg.setValues(rows);
-  }
+  var L = logTab_(true), at = now9_(), ids = [];
+  addRows_(L.sh, changes.map(function (c) {
+    var id = 'L' + Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyMMddHHmmss') + Math.floor(Math.random() * 9000 + 1000), row = new Array(L.w).fill('');
+    var o = { '紀錄ID': id, '時間': at, '修改者': by, '類型': L9.KIND[kind], '對象': key, '名稱': name, '欄位': c.f, '改前': clip9_(c.before), '改後': clip9_(c.after), '狀態': pend ? '待確認' : '已生效' };
+    Object.keys(o).forEach(function (k) { if (L.col[k] != null) row[L.col[k]] = o[k]; });
+    ids.push(id); return row;
+  }), true);
   return ids;
+}
+/* ---- 長範本：內文超過 3,000 字就放雲端「工作管理系統／範本庫／內文」，試算表只留連結；以雲端那份為準 ---- */
+var BODY_ = '☁ 內文在雲端：https://drive.google.com/file/d/';
+function bodyId_(v) { v = String(v == null ? '' : v); return v.indexOf(BODY_) === 0 ? v.slice(BODY_.length).split('/')[0] : ''; }
+function getBody_(v) { var id = bodyId_(v); return id ? drv9_('get', 'drive/v3/files/' + id + '?alt=media', { raw: true }).getContentText('UTF-8') : txt9_(v); }
+function cell9_(kind, f, v) { return kind === 'tpl' && f === '內容' ? getBody_(v) : txt9_(v); }
+function set9_(kind, T, r, f, val, id) {
+  var c = T.col[k9_(f)];
+  if (kind === 'tpl' && f === '內容') {
+    var old = bodyId_(T.v[r] && T.v[r][c]); val = String(val == null ? '' : val);
+    if (val.length > CFG.TPL_MAX) val = BODY_ + upload9_(folderPath9_([L9.ROOT, '範本庫', '內文']), safeName9_(id) + '_內文_' + ymd9_() + '.html', 'text/html', Utilities.newBlob(val, 'text/html').getBytes()).id + '/view';
+    if (old) try { drv9_('patch', 'drive/v3/files/' + old + '?fields=id', { json: { trashed: true } }); } catch (e) { console.error(e); }
+  }
+  setText9_(T.sh, r + 1, c + 1, val);
+}
+function fillBodies_(sheets) {
+  sheets.forEach(function (s) { if (s.name === L9.TPL) s.values.forEach(function (row) { row.forEach(function (x, i) { if (bodyId_(x)) row[i] = getBody_(x); }); }); });
+}
+/* 背景補長範本的內文；還沒搬的長範本順手搬上去（一次最多 4 個，避免逾時） */
+function tplBodies_() {
+  var T = tbl9_(L9.TPL), out = {}, n = 0, more = false; if (!T) return { ok: true, bodies: out };
+  var c = T.col['內容'], k = T.col[k9_('範本ID')], lock = LockService.getScriptLock();
+  for (var r = T.hr + 1; r < T.v.length; r++) {
+    var id = String(T.v[r][k]).trim(), v = txt9_(T.v[r][c]); if (!id) continue;
+    if (bodyId_(v)) { try { out[id] = getBody_(v); } catch (e) { out[id] = null; } continue; }
+    if (!newTabs_() || v.length <= CFG.TPL_MAX) continue;
+    if (++n > 4) { more = true; continue; }
+    lock.waitLock(20000);
+    try { if (txt9_(T.sh.getRange(r + 1, c + 1).getValue()) === v) set9_('tpl', T, r, '內容', v, id); } finally { lock.releaseLock(); }
+  }
+  return { ok: true, bodies: out, more: more };
 }
 function byOf9_(req, who) {
   var owner = ownerName_() || who.name || '';
@@ -1699,7 +1720,7 @@ function libSave_(req, who) {
   if (!isNew) {
     r = findRow9_(kind, T, key);
     if (r < 0) return { ok: false, err: 'gone', msg: '這一筆已經不在了（可能被刪除或改了編號）' };
-    var cur = rowObj9_(T, r), diff = [];
+    var cur = rowObj9_(T, r), diff = []; if (kind === 'tpl') cur['內容'] = getBody_(cur['內容']);
     Object.keys(before).forEach(function (f) {
       if (cur[f] == null) return;
       if (txt9_(cur[f]).replace(/\s+$/, '') !== txt9_(before[f]).replace(/\s+$/, '')) diff.push(f);
@@ -1719,21 +1740,21 @@ function libSave_(req, who) {
     setText9_(T.sh, r + 1, kc + 1, key);
     T = tbl9_(D.sheet);
   }
-  var changes = [], cur2 = isNew ? {} : rowObj9_(T, r);
+  var changes = [], cur2 = isNew ? {} : cur;
   Object.keys(after).forEach(function (f) {
     var c = T.col[k9_(f)]; if (c == null) return;
     var old = isNew ? '' : txt9_(cur2[f]), nv = txt9_(after[f]);
     if (old === nv) return;
-    setText9_(T.sh, r + 1, c + 1, nv);
+    set9_(kind, T, r, f, nv, key);
     changes.push({ f: f, before: old, after: nv });
   });
   if (isNew) changes.unshift({ f: '（新增）', before: '', after: key });
-  if (!changes.length) return { ok: true, row: rowObj9_(T, r), log: [], same: true, key: key };
+  if (!changes.length) return { ok: true, row: cur2, log: [], same: true, key: key };
   if (T.col['修改者'] != null) setText9_(T.sh, r + 1, T.col['修改者'] + 1, B.by);
   if (T.col['最後更新'] != null) setText9_(T.sh, r + 1, T.col['最後更新'] + 1, now9_());
   SpreadsheetApp.flush();
   T = tbl9_(D.sheet); r = isNew ? findRow9_(kind, T, key) : findRow9_(kind, T, kind === 'sop' ? key : key);
-  var row = rowObj9_(T, r);
+  var row = rowObj9_(T, r); if (kind === 'tpl') row['內容'] = after['內容'] != null ? txt9_(after['內容']) : (cur2['內容'] || '');
   var ids = logRows9_(B.by, kind, kind === 'sop' ? key : key, D.name(row), changes, B.pend);
   return { ok: true, row: row, key: key, log: ids, pend: B.pend };
 }
@@ -1755,14 +1776,14 @@ function libAct_(req, who) {
         if (tr < 0) {
           var obj = {}; try { obj = JSON.parse(o['改前']); } catch (e) {}
           var kc = T.col[k9_(D.id)], nr = lastDataRow9_(T, kc) + 2;
-          Object.keys(obj).forEach(function (f) { var c = T.col[k9_(f)]; if (c != null) setText9_(T.sh, nr, c + 1, obj[f]); });
+          Object.keys(obj).forEach(function (f) { var c = T.col[k9_(f)]; if (c != null) set9_(kind, T, nr - 1, f, obj[f], o['對象']); });
         }
       } else {
         if (tr < 0) { bad.push({ id: o['紀錄ID'], why: '這一筆已經不在了' }); return; }
         var c = T.col[k9_(o['欄位'])];
-        var curV = txt9_(T.v[tr][c]);
+        var curV = cell9_(kind, o['欄位'], T.v[tr][c]);
         if (curV !== txt9_(o['改後'])) { bad.push({ id: o['紀錄ID'], why: '之後又被改過，不能直接改回', cur: curV }); return; }
-        setText9_(T.sh, tr + 1, c + 1, o['改前']);
+        set9_(kind, T, tr, o['欄位'], o['改前'], o['對象']);
         if (T.col['最後更新'] != null) setText9_(T.sh, tr + 1, T.col['最後更新'] + 1, at);
       }
     }
@@ -1949,33 +1970,49 @@ function eml9_(o) {
   return Utilities.newBlob(L.join('\r\n'), 'message/rfc822').getBytes();
 }
 
-function tplIsV9_(ss) { var T = tbl9_(L9.TPL); return !!(T && T.col['檔案資訊'] != null); }
-/* 網頁載入時要的：擁有者名稱、帳密筆數、還沒確認的修改 */
+function tplIsV9_() {
+  if (newTabs_()) return true;
+  var T = tbl9_(L9.TPL); return !!(T && T.col['檔案資訊'] != null);
+}
+/* 網頁載入時要的：擁有者名稱、帳密筆數、還沒確認的修改（只讀狀態欄，再抓符合的那幾列） */
 function lib9State_() {
-  var pend = [], L = tbl9_(L9.LOG);
-  if (L) for (var r = L.hr + 1; r < L.v.length; r++) if (String(L.v[r][L.col['狀態']]) === '待確認') pend.push(rowObj9_(L, r));
-  return { owner: ownerName_(), cred: credState9_(), pend: pend, v9: tplIsV9_() };
+  var pend = [], late = [], L = logTab_(true), n = L.sh ? L.sh.getLastRow() - 1 : 0;
+  if (n > 0) {
+    var hdr = L.sh.getRange(1, 1, 1, L.w).getValues()[0];
+    L.sh.getRange(2, L.col['狀態'] + 1, n, 1).getValues().forEach(function (x, i) {
+      if (x[0] !== '待確認' && x[0] !== '逾期未確認') return;
+      var o = {}; L.sh.getRange(i + 2, 1, 1, L.w).getValues()[0].forEach(function (v, j) { o[String(hdr[j]).trim()] = v instanceof Date ? Utilities.formatDate(v, 'Asia/Taipei', 'yyyy-MM-dd HH:mm') : txt9_(v); });
+      (x[0] === '待確認' ? pend : late).push(o);
+    });
+  }
+  return { owner: ownerName_(), cred: credState9_(), pend: pend, late: late, v9: tplIsV9_() };
 }
 
 /* 第四頁 v1.0 — 僅限編輯者。由原 doPost 驗證身分，既有 API 不變。 */
 var AG4Q_=['任務包ID','建立時間','專案','子任務摘要','任務包網址','狀態','領取者','成果網址','子任務快照','驗收記錄','派工人','請求指紋'];
 var AG4M_=['訊息ID','時間','角色','類型','內容','任務包ID','連結','處理狀態','回覆','回覆時間'];
+/* 新版面〈Agent 協作〉：派工、訊息放同一頁，用「列別」分；這裡是舊欄位對到新欄位的順序 */
+var AG4H_=['列別','ID','時間','專案','類型','內容','任務包ID','連結','狀態','領取者／角色','成果／回覆','回覆時間','派工人','子任務快照','驗收記錄','請求指紋'];
+var AG4X_={q:[1,2,3,5,7,8,9,10,13,14,12,15],m:[1,2,9,4,5,6,7,8,10,11]};
 function ag4Table_(kind,create){
-  var q=kind==='q', h=q?AG4Q_:AG4M_,name=q?'Agent 派工清單':'Agent 訊息中心';
-  var ss=SpreadsheetApp.getActive(), sh=ss.getSheetByName(name);
+  var q=kind==='q', nw=newTabs_(), h=nw?AG4H_:(q?AG4Q_:AG4M_), name=nw?'Agent 協作':(q?'Agent 派工清單':'Agent 訊息中心');
+  var X=nw?AG4X_[kind]:h.map(function(_,i){return i;}), tag=q?'派工':'訊息';
+  var sh=SpreadsheetApp.getActive().getSheetByName(name);
   if(!sh&&!create)return {rows:[]};
   if(!sh)sh=sheet_(name,h);
   var values=sh.getDataRange().getDisplayValues();
   if(JSON.stringify(values.shift())!==JSON.stringify(h))throw Error(name+' 欄位不符，已停止，未覆蓋原表');
-  var seen=Object.create(null);
-  var rows=values.map(function(v,i){
-    if(!v[0] && v.join('').trim())throw Error(name+' 第 '+(i+2)+' 列缺少 ID');
-    if(!v[0])return null;
+  var seen=Object.create(null), rows=[];
+  values.forEach(function(a,i){
+    if(!a.join('').trim()||(nw&&a[0]!==tag))return;
+    var v=X.map(function(c){return a[c];});
+    if(!v[0])throw Error(name+' 第 '+(i+2)+' 列缺少 ID');
     if(seen[v[0]])throw Error(name+' 有重複 ID，請核對 '+v[0]);
-    seen[v[0]]=true;
-    return {n:i+2,v:v};
-  }).filter(Boolean);
-  return {sh:sh,rows:rows};
+    seen[v[0]]=true; rows.push({n:i+2,v:v});
+  });
+  return {sh:sh,rows:rows,
+    set:function(n,at,vals){vals.forEach(function(x,i){sh.getRange(n,X[at-1+i]+1).setValue(x);});},
+    add:function(v){var a=new Array(h.length).fill('');if(nw)a[0]=tag;v.forEach(function(x,i){a[X[i]]=x;});addRows_(sh,[a]);}};
 }
 function ag4Str_(v,n){
   var s=String(v==null?'':v);
@@ -2028,7 +2065,7 @@ function ag4Publish_(p,q,who){
   p.files.forEach(function(f,i){put((i+1)+'_'+safeName9_(f.name),f.type,Utilities.base64Decode(f.data));});
   put('00_派工說明.md','text/markdown',Utilities.newBlob(p.text,'text/plain').getBytes());
   ag4Main_(p);
-  q.sh.appendRow([p.id,now9_(),ag4Str_(p.name),summary,'https://drive.google.com/drive/folders/'+folder,'待領取','','',snap,'{}',ag4Str_(who.email),fingerprint]);
+  q.add([p.id,now9_(),ag4Str_(p.name),summary,'https://drive.google.com/drive/folders/'+folder,'待領取','','',snap,'{}',ag4Str_(who.email),fingerprint]);
 }
 API.agent4=function(req,who){
   needEdit_(who);
@@ -2043,15 +2080,15 @@ API.agent4=function(req,who){
       if(!/^0[0-5]$/.test(req.role)||!String(req.value||'').trim())throw Error('角色或指示空白');
       var prev=m.rows.filter(function(x){return x.v[2]===req.role&&x.v[3]==='角色設定';}).pop();
       if((prev?prev.v[0]:'')!==req.base)throw Error('已有新版角色指示，請同步後重試');
-      m.sh.appendRow(['R'+Utilities.getUuid(),now9_(),"'"+req.role,'角色設定',ag4Str_(req.value,8000),'','','平台版','','']);
+      m.add(['R'+Utilities.getUuid(),now9_(),"'"+req.role,'角色設定',ag4Str_(req.value,8000),'','','平台版','','']);
     }else if(a==='decision'){
       if(!Array.isArray(req.ids)||!req.ids.length||!['已同意','略過'].includes(req.result))throw Error('缺少建議');
       var rows=req.ids.map(function(id){var x=ag4Find_(m,id);if(x.v[3]!=='建議'||!['待確認',''].includes(x.v[7]))throw Error('建議已處理，請同步');return x;});
-      rows.forEach(function(x){m.sh.getRange(x.n,8,1,3).setValues([[req.result,req.result,now9_()]]);});
+      rows.forEach(function(x){m.set(x.n,8,[req.result,req.result,now9_()]);});
     }else if(a==='reply'){
       r=ag4Find_(m,req.id);
       if(r.v[3]==='角色設定'||r.v[3]==='建議'||r.v[8]||!String(req.value||'').trim())throw Error('此訊息已處理或內容空白');
-      m.sh.getRange(r.n,8,1,3).setValues([['已回覆',ag4Str_(req.value,8000),now9_()]]);
+      m.set(r.n,8,['已回覆',ag4Str_(req.value,8000),now9_()]);
     }else if(a==='review'){
       r=ag4Find_(q,req.id);v=r.v;
       if(!['待驗收','已交付','退修'].includes(v[5])||v[9]!==req.base)throw Error('狀態或驗收紀錄已變更，請同步');
@@ -2060,7 +2097,7 @@ API.agent4=function(req,who){
       checks[key]={state:req.result,note:String(req.value||'').slice(0,1200),at:now9_()};
       var status=items.every(function(t,i){return checks[i]&&checks[i].state==='核可'})?'已驗收':items.some(function(t,i){return checks[i]&&checks[i].state==='退修'})?'退修':'待驗收';
       var payload=ag4Str_(JSON.stringify(checks));
-      q.sh.getRange(r.n,10).setValue(payload);q.sh.getRange(r.n,6).setValue(status);
+      q.set(r.n,10,[payload]);q.set(r.n,6,[status]);
     }else throw Error('未支援此操作');
     SpreadsheetApp.flush();
     return ag4View_();
