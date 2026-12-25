@@ -1701,7 +1701,26 @@ function tplBodies_() {
     lock.waitLock(20000);
     try { if (txt9_(T.sh.getRange(r + 1, c + 1).getValue()) === v) set9_('tpl', T, r, '內容', v, id); } finally { lock.releaseLock(); }
   }
-  return { ok: true, bodies: out, more: more };
+  return { ok: true, bodies: out, more: skillIn_() || more };
+}
+/* 〈Skill匯入〉有資料時：把全文存成 MD 放「工作管理系統／Skill庫」，連結寫回〈Skill庫〉，存好一列刪一列，全部存完刪掉這一頁（一次最多 4 個） */
+function skillIn_() {
+  var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName('Skill匯入'), T = sh && newTabs_() && tbl9_(L9.SKILL); if (!T) return false;
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    for (var n = 0; n < 4 && sh.getLastRow() > 1; n++) {
+      var a = sh.getRange(2, 1, 1, sh.getLastColumn()).getValues()[0], r = findRow9_('skill', T, String(a[0]).trim());
+      if (r > 0) {
+        var fid = folderPath9_([L9.ROOT, 'Skill庫', safeName9_(a[1] || '其他')]);
+        var f = fileInfo9_(upload9_(fid, safeName9_(a[2]) + '_' + ymd9_() + '.md', 'text/markdown', Utilities.newBlob(a.slice(3).join(''), 'text/markdown').getBytes()), fid);
+        var o = { '雲端檔案': f.url, '檔案資訊': JSON.stringify(f), '雲端備份日期': now9_().slice(0, 10), 'AI 帳號更新日期': now9_().slice(0, 10) };
+        Object.keys(o).forEach(function (k) { setText9_(T.sh, r + 1, T.col[k] + 1, o[k]); });
+      }
+      sh.deleteRow(2);
+    }
+    if (sh.getLastRow() > 1) return true;
+    ss.deleteSheet(sh); return false;
+  } finally { lock.releaseLock(); }
 }
 function byOf9_(req, who) {
   var owner = ownerName_() || who.name || '';
