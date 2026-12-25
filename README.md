@@ -9,5 +9,6 @@
 - `js/library.js` 資料庫、`js/gantt-view.js` 甘特圖顯示、`js/agent.js` Agent 協作
 - `assets/`：圖片，和用到才載的外部套件（xlsx.js、msgreader.js）
 - `apps-script/Code.gs`：後台程式
+- `apps-script/Flow.gs`：後台程式（新增專案循環、分工標籤、跨專案任務包），在 Apps Script 裡要排在 Code.gs 後面
 
 改了 js 或 css，要把 index.html 裡該檔的 `?v=` 換一個值，瀏覽器才會抓新版。
