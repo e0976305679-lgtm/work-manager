@@ -41,13 +41,16 @@ function load(src){
  S.rows=list.map(r=>({id:uid++,no:r.no,f:[...r.f],off:false}));
  const rs=blank?[]:rulesOf(c);S.month=!blank&&isMonth(c);S.nrule=rs.length;
  S.trig=rs.length===1&&!S.month?[rs[0].trig,rs[0].type,txt(rs[0].day)]:blank||!rs.length?['事件起跑循環','遇到才開始','']:null;
- S.trig0=JSON.stringify(S.trig);S.shape=JSON.stringify(S.rows.map(r=>[r.no,r.f]));S.touched=false;S.open=0;
+ S.trig0=JSON.stringify(S.trig);S.shape=JSON.stringify(S.rows.map(r=>[r.no,r.f]));S.touched=false;S.open=0;S.ren=null;
 }
+/* 改名：在專案名稱上點兩下，按【儲存】才一起換；S.ren＝新名稱，null＝沒有在改 */
+const nameOf=x=>x.replace(/\s+/g,' ').trim(),newName=()=>S.ren==null||nameOf(S.ren)===cat()?'':nameOf(S.ren)||' ';
+const badName=n=>!n.trim()?'請輸入專案名稱。':/[#|；;]/.test(n)?'名稱不能有 # | ；':cats().includes(n)||APPX().rules.some(r=>r.name===n)?'已經有「'+n+'」，請換一個名稱。':'';
 function diff(){
  const b=new Map(S.base.map(r=>[r.no,r])),k=S.rows.map(r=>r.no),off=APPX().stepsOff||[];
  const add=S.rows.filter(r=>r.no==null||!b.has(r.no)),del=S.base.filter(r=>!k.includes(r.no)),chg=S.rows.filter(r=>b.has(r.no)&&b.get(r.no).f.join('\u0001')!==r.f.join('\u0001'));
  const o1=S.base.filter(r=>k.includes(r.no)).map(r=>r.no).join(),o2=k.filter(n=>b.has(n)).join();
- return{add,del,chg,mv:o1!==o2,tr:JSON.stringify(S.trig)!==S.trig0,any:!!(add.length||del.length||chg.length||o1!==o2||JSON.stringify(S.trig)!==S.trig0)};
+ const ren=newName();return{ren,add,del,chg,mv:o1!==o2,tr:JSON.stringify(S.trig)!==S.trig0,any:!!(ren||add.length||del.length||chg.length||o1!==o2||JSON.stringify(S.trig)!==S.trig0)};
 }
 /* 舊號碼 → 新號碼（留下來的步驟） */
 const remap=()=>Object.fromEntries(S.rows.map((r,i)=>[r.no,i+1]).filter(x=>x[0]!=='null'&&x[0]!=null));
@@ -82,6 +85,7 @@ small{font-size:13px;color:var(--dim)}
 .top{display:flex;align-items:center;justify-content:space-between;padding:8px 10px 8px 20px;background:var(--a);color:#fff}.top h2{font-size:18px}.x{width:44px;height:44px;border:0;background:none;color:inherit;font-size:20px}
 #side{padding:14px 20px 10px;display:grid;gap:8px 14px;grid-template-columns:1fr 1fr}label{font-size:14px;font-weight:700;display:block}.combo{position:relative}.trig,#better{grid-column:1/-1}
 input,select,textarea{width:100%;min-height:44px;border:1.5px solid var(--edge);border-radius:9px;background:var(--card);padding:8px 11px;font-size:16px}
+#pname.ren{border-color:var(--a);background:#FBE8BE;color:#4a3510}#renTip{font-weight:400}#renTip .lk{min-height:24px;padding:0 6px;font-size:13px}
 #sug{position:absolute;z-index:6;top:100%;left:0;right:0;background:var(--card);border:1.5px solid var(--a);border-radius:10px;max-height:260px;overflow:auto;box-shadow:0 10px 24px #0003}#sug p{padding:8px 12px}#sug button{display:flex;justify-content:space-between;gap:10px;width:100%;min-height:44px;padding:8px 12px;border:0;background:none;text-align:left}#sug button:hover,#sug button:focus{background:var(--soft)}
 #better{background:#FBE8BE;color:#4a3510;border-radius:9px;padding:6px 6px 6px 12px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;justify-content:space-between;font-size:14px}#better .b{padding:4px 12px;min-height:36px}
 .trig summary{font-size:14px;cursor:pointer;min-height:26px;color:var(--a);font-weight:700}.f3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding-top:4px}
@@ -106,12 +110,14 @@ input,select,textarea{width:100%;min-height:44px;border:1.5px solid var(--edge);
 #toast{position:absolute;z-index:30;left:50%;bottom:96px;transform:translateX(-50%);background:#393130;color:#fff;border-radius:10px;padding:10px 16px;width:max-content;max-width:90%;font-size:15px}#toast:empty{display:none}.wait{opacity:.6;pointer-events:none}`;
 function build(){
  root.innerHTML='<style>'+CSS+'</style><div id="ov"><div class="app" id="app" role="dialog" aria-modal="true" aria-labelledby="ttl"><div class="top"><h2 id="ttl">新增專案循環</h2><button class="x" id="close" aria-label="關閉">✕</button></div>'
- +'<div id="side"><div class="combo"><label for="pname">專案</label><input id="pname" autocomplete="off" placeholder="輸入名稱，或選一個現有類別"><div id="sug" hidden></div></div><div id="match"></div><div id="better" hidden></div><details class="trig"><summary id="trigS"></summary><div class="f3" id="trigF"></div></details></div>'
+ +'<div id="side"><div class="combo"><label for="pname">專案<small id="renTip"></small></label><input id="pname" autocomplete="off" placeholder="輸入名稱，或選一個現有類別"><div id="sug" hidden></div></div><div id="match"></div><div id="better" hidden></div><details class="trig"><summary id="trigS"></summary><div class="f3" id="trigF"></div></details></div>'
  +'<div class="hdr g" id="hdr"></div><div id="list"></div><div class="foot"><small id="sum"></small><button class="b" id="saveAs">另存新專案</button><button class="b p" id="save">儲存</button></div><div id="veil" hidden></div><div id="toast" role="status"></div></div></div>';
  wire();ready=true;
 }
 const label=s=>s[0]==='l'?'最近一次專案　'+LP[s.slice(2)].p:s==='n:'?'空白步驟':s.slice(2),opt=s=>'<option value="'+esc(s)+'"'+(s===S.src?' selected':'')+'>'+esc(label(s))+'</option>';
+function drawRen(){const on=S.ren!=null,c=S.src==='n:'?'':cat();$('renTip').innerHTML=on?'　正在改名，原名「'+esc(c)+'」 <button type="button" class="lk" data-unren>取消</button>':c&&S.name.trim()===c?'　點兩下可以改名':'';$('pname').classList.toggle('ren',on)}
 function drawTop(){
+ drawRen();
  const r=rank(S.name).slice(0,3),why=r.find(x=>x.c===cat())?.why;for(const x of r)if(LP[x.c]===undefined)LP[x.c]=lastProj(x.c);
  $('match').innerHTML='<label for="tplSel">帶入範本'+(why&&S.src[0]==='t'?'　<small>'+esc(why)+'</small>':'')+'</label><select id="tplSel">'+(r.length?'<optgroup label="最接近">'+r.map(x=>opt('t:'+x.c)+(LP[x.c]?opt('l:'+x.c):'')).join('')+'</optgroup>':'')+'<optgroup label="全部類別">'+cats().filter(c=>!r.some(x=>x.c===c)).map(c=>opt('t:'+c)).join('')+opt('n:')+'</optgroup></select>';
  const b=r[0],sh=b&&b.c!==cat()&&S.touched&&b.s>2;$('better').hidden=!sh;if(sh)$('better').innerHTML='<span>「'+esc(b.c)+'」更接近，已改的內容會被換掉</span><button class="b" data-src="'+esc('t:'+b.c)+'">換成這份</button>';
@@ -136,7 +142,7 @@ function drawList(focus){
  if(focus!=null){const e=$('f'+S.open+'_'+focus);if(e){e.focus({preventScroll:true});if(e.setSelectionRange)try{e.setSelectionRange(e.value.length,e.value.length)}catch{}e.closest('.row').scrollIntoView({block:'nearest'})}}
  sum();
 }
-function sum(){const d=diff(),p=[d.add.length&&'新增 '+d.add.length,d.del.length&&'刪除 '+d.del.length,d.chg.length&&'修改 '+d.chg.length,d.mv&&'順序已調整',d.tr&&'開始時間已改'].filter(Boolean);
+function sum(){const d=diff(),p=[d.ren&&'名稱已改',d.add.length&&'新增 '+d.add.length,d.del.length&&'刪除 '+d.del.length,d.chg.length&&'修改 '+d.chg.length,d.mv&&'順序已調整',d.tr&&'開始時間已改'].filter(Boolean);
  $('sum').textContent=S.src==='n:'?'共 '+S.rows.length+' 步，用【另存新專案】存成新的一份':'共 '+S.rows.length+' 步'+(p.length?'，'+(S.src[0]==='l'?'和原範本比：':'')+p.join('、'):'，還沒有修改');$('save').disabled=S.src==='n:'||!d.any}
 const draw=()=>{$('pname').value=S.name;drawTop();drawList()};
 let tt;const toast=(m,ms=4500)=>{$('toast').textContent=m;clearTimeout(tt);tt=setTimeout(()=>$('toast').textContent='',ms)};
@@ -144,10 +150,11 @@ const touch=()=>{S.touched=true;sum()};
 
 /* ---------- 確認視窗 ---------- */
 let back;
-function ask(h,ok){back=root.activeElement;$('veil').innerHTML='<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dt">'+h+'</div>';$('veil').hidden=false;const n=$('veil').querySelector('[data-no]');n.onclick=()=>{if(!busy)shut()};$('veil').querySelector('[data-ok]').onclick=ok;($('veil').querySelector('input[data-first]')||n).focus()}
+function ask(h,ok){$('toast').textContent='';back=root.activeElement;$('veil').innerHTML='<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dt">'+h+'</div>';$('veil').hidden=false;const n=$('veil').querySelector('[data-no]');n.onclick=()=>{if(!busy)shut()};$('veil').querySelector('[data-ok]').onclick=ok;($('veil').querySelector('input[data-first]')||n).focus()}
 function shut(){$('veil').hidden=true;$('veil').innerHTML='';if(back?.isConnected)back.focus()}
 const ac=(t,no='取消')=>'<div class="ac"><button class="b" data-no>'+no+'</button><button class="b p" data-ok>'+t+'</button></div>';
 function bad(){
+ const bn=diff().ren&&badName(newName());if(bn){toast(bn);$('pname').focus();return true}
  if(!S.rows.length){toast('至少要有一個子任務');return true}
  for(const [i,r] of S.rows.entries()){
   const at=!r.f[0].trim()?[0,'還沒有步驟名稱']:[1,2].filter(k=>r.f[k].trim()&&!(+r.f[k]>=0)).map(k=>[k,'的'+LAB[k]+'要填數字'])[0]||(S.month&&!r.f[5].trim()?[5,'還沒填週幾/每月幾號']:S.month&&!r.f[4]?[4,'還沒選週期類型']:null);
@@ -170,24 +177,27 @@ async function send(data,done){
 }
 /* 存好後重新讀取，等新資料進來再做下一步 */
 function reload(then){const o=APPX().steps;V().reload();let n=0;const t=setInterval(()=>{if(APPX().steps!==o){clearInterval(t);LP={};then&&setTimeout(then,150)}else if(++n>200)clearInterval(t)},150)}
+const KEEP=['季活動','定期舊客','獎品寄送','DM製作'];
+/* 這台裝置記的「不再詢問」也換成新名稱，改名後才不會又跳出來 */
+function skips(a,b){try{const k='v9GenSkip',v=JSON.parse(localStorage.getItem(k)||'[]'),R=rulesOf(a).map(r=>r.name).filter(n=>n.startsWith(a));localStorage.setItem(k,JSON.stringify(v.map(x=>{const n=R.find(n=>String(x).startsWith(n+'|'));return n?b+n.slice(a.length)+x.slice(n.length):x})))}catch{}}
 function save(){
  if(bad())return;
- const d=diff(),c=cat(),map=remap(),m=mentions(map),L=[d.add.length&&'新增：'+d.add.map(r=>r.f[0]).join('、'),d.del.length&&'刪除：'+d.del.map(r=>r.f[0]).join('、'),d.chg.length&&'修改：'+d.chg.map(r=>r.f[0]).join('、'),d.mv&&'步驟順序已調整',d.tr&&'開始時間已改'].filter(Boolean);
+ const d=diff(),c=cat(),map=remap(),m=mentions(map),L=[d.ren&&'專案名稱：「'+c+'」改成「'+d.ren+'」',d.add.length&&'新增：'+d.add.map(r=>r.f[0]).join('、'),d.del.length&&'刪除：'+d.del.map(r=>r.f[0]).join('、'),d.chg.length&&'修改：'+d.chg.map(r=>r.f[0]).join('、'),d.mv&&'步驟順序已調整',d.tr&&'開始時間已改'].filter(Boolean);
  const P=window.V17F.instances().filter(i=>i.cat===c&&!i.ch.closed&&i.tasks.some(t=>t.st!=='已完成'&&t.st!=='暫停')).map(i=>i.name),need=d.add.length||d.del.length,shift=S.base.some(r=>map[r.no]!=null&&map[r.no]!==r.no),nt=TASKS().filter(t=>t.cat===c&&map[t.stp]!=null&&map[t.stp]!==t.stp).length;
- ask('<h3 id="dt">覆蓋「'+esc(c)+'」原範本？</h3><ul>'+L.map(x=>'<li>'+esc(x)+'</li>').join('')+(shift?'<li>步驟號會跟著新順序改，'+nt+' 筆子任務、範本和 Skill 的掛載一起換</li>':'')+'</ul>'
+ ask('<h3 id="dt">覆蓋「'+esc(c)+'」原範本？</h3><ul>'+L.map(x=>'<li>'+esc(x)+'</li>').join('')+(d.ren?'<li>'+TASKS().filter(t=>t.cat===c).length+' 筆子任務的類別、範本和 Skill 的掛載一起換；已經排好的專案，名稱不變</li>'+KEEP.filter(k=>c.includes(k)&&!d.ren.includes(k)).map(k=>'<li><b>建議保留「'+k+'」這幾個字</b>，系統靠它提醒你附上活動文件</li>').join(''):'')+(shift?'<li>步驟號會跟著新順序改，'+nt+' 筆子任務、範本和 Skill 的掛載一起換</li>':'')+'</ul>'
   +(need&&P.length?'<div><b>新增、刪除的步驟，也套用到進行中的專案嗎？</b><br><small>不勾就照原本的步驟做完。勾了：刪除的步驟還沒動過會標成略過，已經開始的保留；新增的步驟等你排日期。</small>'+P.map((p,i)=>'<label class="ck"><input type="checkbox" data-pj="'+i+'"><span>'+esc(p)+'</span></label>').join('')+'</div>':'')+fixBox(m)+ac('確認覆蓋'),()=>{
   const ap=[...$('veil').querySelectorAll('[data-pj]:checked')].map(e=>P[+e.dataset.pj]);
-  send({do:'save',cat:c,base:basePack(),steps:pack(),rule:d.tr?S.trig:null,apply:ap,fixes:ticked(m),exec:execs()},()=>{leave();reload(()=>V().toast('已更新「'+c+'」'+(ap.length?'，並套用到 '+ap.length+' 個進行中專案':''),5000))});
+  send({do:d.ren?'rename':'save',...(d.ren?{name:d.ren}:{}),cat:c,base:basePack(),steps:pack(),rule:d.tr?S.trig:null,apply:ap,fixes:ticked(m),exec:execs()},()=>{if(d.ren)skips(c,d.ren);leave();reload(()=>V().toast((d.ren?'已改名為「'+d.ren+'」':'已更新「'+c+'」')+(ap.length?'，並套用到 '+ap.length+' 個進行中專案':''),5000))});
  });
 }
 function saveAs(){
  if(bad())return;
  /* 固定週期的規則不跟著複製，不然每個月會提醒兩次；自己改過開始時間才照改的 */
  const rule=S.trig&&JSON.stringify(S.trig)!==S.trig0?[...S.trig]:['事件起跑循環','遇到才開始',''];
- const src=S.src==='n:'?'':cat(),map=remap(),m=src?mentions(map,true):[],nm=S.name.trim();
+ const src=S.src==='n:'?'':cat(),map=remap(),m=src?mentions(map,true):[],nm=nameOf(S.ren??S.name);
  ask('<h3 id="dt">另存新專案</h3><div><label for="nn">專案</label><input id="nn" data-first maxlength="60" value="'+esc(cats().includes(nm)?'':nm)+'"></div><p class="err" hidden></p><small>存成一份新的步驟表，共 '+S.rows.length+' 步。'+(src?'「'+esc(src)+'」原範本不動，SOP、範本和 Skill 會一起帶過去。':'')+'什麼時候開始：'+esc(rule[1]+(rule[2]?' '+rule[2]:''))+'。</small>'+fixBox(m)+ac('另存新專案'),()=>{
   const n=$('nn').value.replace(/\s+/g,' ').trim(),e=$('veil').querySelector('.err'),no=t=>{e.hidden=false;e.textContent=t;$('nn').focus()};
-  if(!n)return no('請輸入專案名稱。');if(/[#|；;]/.test(n))return no('名稱不能有 # | ；');if(cats().includes(n)||APPX().rules.some(r=>r.name===n))return no('已經有「'+n+'」，請換一個名稱。');
+  const bn=badName(n);if(bn)return no(bn);
   send({do:'new',name:n,src,steps:pack(),rule,fixes:ticked(m),exec:execs()},()=>{leave();reload(()=>{V().toast('已另存「'+n+'」，原範本沒有變動',5000);if(rule[1]==='遇到才開始')startAsk(n)})});
  });
 }
@@ -209,17 +219,20 @@ function open(name=''){
 }
 function closeAsk(){if(busy)return;if(S?.touched)ask('<h3 id="dt">離開並放棄修改？</h3><p>還沒儲存的修改會消失。</p>'+ac('放棄修改','繼續編輯'),leave);else leave()}
 function swap(s){const go=()=>{shut();load(s);drawTop();drawList();$('list').scrollTop=0};if(s===S.src)return drawTop();if(S.touched)ask('<h3 id="dt">換一份範本？</h3><p>目前改過的內容會被換掉。</p>'+ac('換範本'),go);else go()}
+function rename(){if(S.ren!=null||S.src==='n:'||S.name.trim()!==cat())return;if(cat()==='其他·臨時交辦')return toast('這個名稱是 AI 交辦固定要用的，不能改');S.ren=cat();$('sug').hidden=true;drawRen();const i=$('pname');i.focus();setTimeout(()=>{if(S?.ren===i.value)i.setSelectionRange(i.value.length,i.value.length)},0)}
+function unren(){S.ren=null;S.touched=diff().any;$('pname').value=S.name;drawRen();sum()}
 function sug(){const r=rank(S.name).map(x=>x.c),q=S.name.trim(),all=[...r,...cats().filter(c=>!r.includes(c))];$('sug').innerHTML=(q&&!r.length?'<p><small>沒有相近的範本，可以從下面選一個，或用空白步驟開始。</small></p>':'')+all.slice(0,q&&r.length?5:40).map(c=>'<button data-c="'+esc(c)+'">'+esc(c)+'<small>'+stepsOf(c).length+' 步</small></button>').join('');$('sug').hidden=false}
 const add=i=>{const r={id:uid++,no:null,f:['','','0','執行',S.month?'每月':'','']};S.rows.splice(i,0,r);S.open=r.id;drawList(0);touch()};
 let D=null,ate=0;
 function wire(){
  const L=$('list');
  $('close').onclick=closeAsk;$('save').onclick=save;$('saveAs').onclick=saveAs;
- $('pname').onfocus=sug;$('pname').oninput=e=>{S.name=e.target.value;sug();if(!S.touched){const b=rank(S.name)[0],t=b?'t:'+b.c:'n:';if(t!==S.src){load(t);drawList()}}drawTop()};
- $('pname').onkeydown=e=>{if((e.key==='Enter'&&!e.isComposing)||e.key==='Escape'){if(e.key==='Escape'&&$('sug').hidden)return;e.stopPropagation();$('sug').hidden=true}if(e.key==='ArrowDown'){e.preventDefault();$('sug').querySelector('button')?.focus()}};
+ $('pname').onfocus=()=>{if(S.ren==null)sug()};$('pname').oninput=e=>{if(S.ren!=null){S.ren=e.target.value;return touch()}S.name=e.target.value;sug();if(!S.touched){const b=rank(S.name)[0],t=b?'t:'+b.c:'n:';if(t!==S.src){load(t);drawList()}}drawTop()};
+ let tap=0;$('pname').addEventListener('pointerup',e=>{const n=Date.now();if(n-tap<450){tap=0;rename()}else tap=n});
+ $('pname').onkeydown=e=>{if(S.ren!=null){if(e.key==='Enter'&&!e.isComposing)e.target.blur();if(e.key==='Escape'&&!e.isComposing){e.stopPropagation();unren()}return}if((e.key==='Enter'&&!e.isComposing)||e.key==='Escape'){if(e.key==='Escape'&&$('sug').hidden)return;e.stopPropagation();$('sug').hidden=true}if(e.key==='ArrowDown'){e.preventDefault();$('sug').querySelector('button')?.focus()}};
  $('sug').onclick=e=>{const b=e.target.closest('[data-c]');if(!b)return;S.name=b.dataset.c;$('pname').value=S.name;$('sug').hidden=true;swap('t:'+S.name)};
  $('sug').onkeydown=e=>{const b=root.activeElement;if(e.key==='ArrowDown'){e.preventDefault();b.nextElementSibling?.focus()}if(e.key==='ArrowUp'){e.preventDefault();(b.previousElementSibling?.matches('button')?b.previousElementSibling:$('pname')).focus()}};
- $('side').addEventListener('click',e=>{const b=e.target.closest('[data-src]');if(b)swap(b.dataset.src)});
+ $('side').addEventListener('click',e=>{if(e.target.closest('[data-unren]')){e.preventDefault();return unren()}const b=e.target.closest('[data-src]');if(b)swap(b.dataset.src)});
  $('side').addEventListener('change',e=>{if(e.target.id==='tplSel'){const v=e.target.value;e.target.value=S.src;swap(v)}});
  $('trigF').addEventListener('input',e=>{const i=e.target.dataset.tr;if(i==null)return;S.trig[i]=e.target.value;if(S.trig[1]==='遇到才開始'&&i==='1'||S.trig[0]==='事件起跑循環'&&i==='0')S.trig=['事件起跑循環','遇到才開始',''];else if(i==='1'&&S.trig[0]==='事件起跑循環')S.trig[0]='日期起跑循環';else if(i==='0'&&S.trig[1]==='遇到才開始')S.trig[1]='每月';touch();if(e.target.tagName==='SELECT')drawTop()});
  $('ov').addEventListener('pointerdown',e=>{if(!e.target.closest('.combo'))$('sug').hidden=true});

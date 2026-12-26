@@ -176,7 +176,7 @@ let planning=false, proposal=null, pickController=null;
 function ruleMatch(pool,brief){
  const explicit=[...brief.matchAll(/[#＃]\s*(\d+)/g)].map(x=>+x[1]);
  if(explicit.length)return pool.filter(e=>e.p===pr&&explicit.includes(e.no));
- const here=pool.filter(e=>e.p===pr),season=/^季活動/.test(pr.cat);
+ const here=pool.filter(e=>e.p===pr),season=/季活動/.test(pr.cat);
  const doc=/續保EDM|抽獎條件|更新後台|中獎通知|寄信給/;
  const hit=pool.filter(e=>['續保','EDM','抽獎','中獎','客服','文案','會議','紀錄','報表','贈品','預算','送審','簡訊','貼文','圖片','UTM','簡報','領據','獎品'].some(w=>brief.toUpperCase().includes(w)&&(e.out+e.name).toUpperCase().includes(w)));
  if(hit.length)return hit.slice(0,5);
@@ -192,7 +192,7 @@ async function recommend(){
  if(d.stale)return inform('原文已更改，請重新整理或使用原文。');
  if(!demo&&(!synced||!state.ready))return inform('請先同步工作台。');
  const stamp0=stamp(),txt=(d.clean||d.raw).trim(),q=txt.match(/(?:20\d\d\s*)?Q[1-4]/i)?.[0]?.replace(/\s/g,'').toUpperCase();
- if(q&&/(季活動|活動後續|本季文件)/.test(txt)){const at=projects.findIndex(p=>/^季活動/.test(p.cat)&&p.name.toUpperCase().replace(/\s/g,'').includes(q));if(at<0)return inform('找不到 '+q+' 季活動，請確認專案與交辦季度。');if(projects[at]!==pr)return pickProject(at),recommend()}
+ if(q&&/(季活動|活動後續|本季文件)/.test(txt)){const at=projects.findIndex(p=>/季活動/.test(p.cat)&&p.name.toUpperCase().replace(/\s/g,'').includes(q));if(at<0)return inform('找不到 '+q+' 季活動，請確認專案與交辦季度。');if(projects[at]!==pr)return pickProject(at),recommend()}
  const every=everyTask();
  const pool=every.map(({p,t},i)=>eligible(p,t)?{id:'T'+i,p,no:+t.stp,name:t.nf.split('\n')[0].slice(0,55),out:scopeText(p.cat,t.stp,workFor(p,t)),status:t.st,date:t.e||''}:null).filter(Boolean).sort((a,b)=>(b.p===pr)-(a.p===pr)).slice(0,60);
  if(!pool.length)return inform('目前沒有可派工的協作項目');
@@ -364,7 +364,7 @@ function sources(){
 }
 /* 預設整包共用一份；某個專案依據不同時才單獨指定 */
 const srcFor=p=>sources().find(x=>x.key===(d.srcOf[p.key]||d.source));
-const seasonal=(p,ts)=>(/^季活動/.test(p.cat)&&ts.some(t=>!/同業活動/.test(t.nf)))||/定期舊客|獎品寄送|DM製作/.test(p.cat)||/季活動|活動辦法|快閃活動|抽獎|中獎|獎項|活動名稱|活動主題|活動期間|續保EDM/i.test([p.name,...ts.map(t=>t.nf)].join(' '));
+const seasonal=(p,ts)=>(/季活動/.test(p.cat)&&ts.some(t=>!/同業活動/.test(t.nf)))||/定期舊客|獎品寄送|DM製作/.test(p.cat)||/季活動|活動辦法|快閃活動|抽獎|中獎|獎項|活動名稱|活動主題|活動期間|續保EDM/i.test([p.name,...ts.map(t=>t.nf)].join(' '));
 const talk=()=>/季活動|活動辦法|快閃活動|抽獎|中獎|獎項|活動名稱|活動主題|活動期間|續保EDM/i.test(d.raw+' '+d.clean);
 const needSrc=()=>inPack().filter(([p,ts])=>seasonal(p,ts)||talk());
 function renderSources(){

@@ -1,4 +1,4 @@
-/* Flow.gs（v21）——新增專案循環、分工標籤、跨專案任務包。要排在 Code.gs 後面；Code.gs 不用改。
+/* Flow.gs（v21）——新增專案循環（含專案改名）、分工標籤、跨專案任務包。要排在 Code.gs 後面；Code.gs 不用改。
    存檔時〈流程表〉的列順序和步驟號一起變成 1、2、3，並同時更新任務主表、範本庫、Skill庫、Agent 協作、操作紀錄、帳密的步驟號；
    每一個寫入都記下原值，出錯或核對不符就全部還原。停用的步驟留在原位，步驟號＝前一步＋0.1。 */
 CFG.CORE.splice(3, 0, '停用步驟');
@@ -40,8 +40,9 @@ function flSteps_(sm, off, p, tasks) {
 }
 function flLit_(v) { return typeof v === 'string' && v && (/^[=+'@]/.test(v) || /^[\d\s\/\-.:,%]+$/.test(v)) ? "'" + v : v; }
 function flTx_() {
-  var u = [];
+  var u = [], first = [];
   return {
+    first: function (f) { first.push(f); }, // 還原時要最先做的事
     set: function (sh, r, c, v) {
       var g = sh.getRange(r, c), f = g.getFormula(), o = f || g.getValue();
       if (!f && !(o instanceof Date) && !(v instanceof Date) && typeof o === typeof v && o === v) return;
@@ -59,7 +60,7 @@ function flTx_() {
       u.push(function () { if (o == null) p.deleteProperty(k); else p.setProperty(k, o); });
       if (v == null) p.deleteProperty(k); else p.setProperty(k, v);
     },
-    undo: function () { while (u.length) u.pop()(); SpreadsheetApp.flush(); }
+    undo: function () { first.forEach(function (f) { f(); }); if (first.length) SpreadsheetApp.flush(); while (u.length) u.pop()(); SpreadsheetApp.flush(); }
   };
 }
 function flTable_() {
@@ -116,10 +117,10 @@ function flFix_(tx, T, r, col, fixes) {
 function flow_(req, who) {
   if (!newTabs_()) return { ok: false, err: 'bad_op' };
   if (req.do === 'label') return flLabel_(req, who);
-  if (req.do !== 'save' && req.do !== 'new') return { ok: false, err: 'bad_op' };
+  if (['save', 'rename', 'new'].indexOf(req.do) < 0) return { ok: false, err: 'bad_op' };
   if (stageInfo_()) return { ok: false, err: 'server', msg: '還有未儲存的任務變更，請先按【儲存】或捨棄，再改流程' };
   var tx = flTx_();
-  try { return req.do === 'save' ? flSave_(req, who, tx) : flNew_(req, who, tx); }
+  try { return req.do === 'new' ? flNew_(req, who, tx) : flSave_(req, who, tx); }
   catch (e) {
     try { tx.undo(); } catch (e2) { console.error(e2); return { ok: false, err: 'server', msg: '沒有存成功，還原時也出錯，請先不要操作並檢查〈流程表〉：' + errMsg_(e) }; }
     return { ok: false, err: 'server', msg: '沒有存成功，資料已全部還原：' + errMsg_(e) };
@@ -233,8 +234,68 @@ function flSave_(req, who, tx) {
   var after = flRows_(tbl9_(L9.STEPS), cat, '步驟').map(function (x) { return numTxt9_(x.no); });
   if (after.join() !== items.map(function (it) { return numTxt9_(it.no); }).join()) throw new Error('核對不符：〈流程表〉的步驟順序');
   changes.unshift({ f: '步驟', before: JSON.stringify(now), after: JSON.stringify(items.filter(function (it) { return !it.off; }).map(function (it) { return { no: it.no, old: it.x ? it.x.no : null, n: it.s.n, h: it.s.h, w: it.s.w, k: it.s.k, wt: it.s.wt, wd: it.s.wd }; })) });
-  logRows9_(who.name || ownerName_(), 'flow', cat, cat, changes, false);
-  return { ok: true, cat: cat, stat: stat };
+  var name = cat;
+  if (req.do === 'rename') { name = flRename_(tx, cat, req.name, stat); changes.unshift({ f: '專案名稱', before: cat, after: name }); }
+  logRows9_(who.name || ownerName_(), 'flow', name, name, changes, false);
+  return { ok: true, cat: name, stat: stat };
+}
+/* 專案改名：類別、規則名稱、流程鍵、掛載、標籤、派工快照、帳密一起換；已經排好的專案名稱不動 */
+function flName_(x) {
+  var n = String(x || '').replace(/\s+/g, ' ').trim();
+  if (!n || n.length > 60 || /[#|；;\n]/.test(n)) throw new Error('專案名稱不能空白，也不能有 # | ；');
+  return n;
+}
+function flRename_(tx, cat, to, stat) {
+  var name = flName_(to), T = tbl9_(L9.STEPS), C = T.col, rn = {}, used = {}, n = 0;
+  if (name === cat) throw new Error('名稱沒有改變');
+  if (cat === '其他·臨時交辦') throw new Error('「其他·臨時交辦」是 AI 交辦固定要用的名稱，不能改');
+  T.v.forEach(function (v, i) {
+    if (i <= T.hr) return; var c = String(v[C['類別']]).trim(), r = String(v[C['名稱']]).trim();
+    if (c === name) throw new Error('已經有「' + name + '」');
+    if (v[C['列別']] !== '規則') return;
+    if (c === cat && r.indexOf(cat) === 0) rn[r] = name + r.slice(cat.length); else used[r] = 1;
+  });
+  Object.keys(rn).forEach(function (r) { if (used[rn[r]]) throw new Error('已經有「' + rn[r] + '」'); });
+  /* 〈設定〉的類別清單要先換，任務主表的下拉選單才認得新名稱 */
+  var S = SpreadsheetApp.getActive().getSheetByName('設定'), sv = S.getDataRange().getValues();
+  for (var i = 0; i < Math.min(15, sv.length); i++) {
+    var c = sv[i].map(k9_).indexOf('類別'); if (c < 0) continue;
+    for (var q = i + 1; q < sv.length; q++) if (String(sv[q][c]).trim() === cat) { tx.set(S, q + 1, c + 1, name); tx.first(S.getRange(q + 1, c + 1).setValue.bind(S.getRange(q + 1, c + 1), cat)); }
+    break;
+  }
+  SpreadsheetApp.flush();
+  for (var r = T.hr + 1; r < T.v.length; r++) {
+    var v = T.v[r], nm = String(v[C['名稱']]).trim(); if (String(v[C['類別']]).trim() !== cat) continue;
+    tx.set(T.sh, r + 1, C['類別'] + 1, name); if (v[C['列別']] === '規則' && rn[nm]) tx.set(T.sh, r + 1, C['名稱'] + 1, rn[nm]);
+  }
+  var M = tbl9_('任務主表', ['專案', '子任務名稱', '循環步驟']), mc = M.col, rows = [], keyed = {};
+  for (var r1 = M.hr + 1; r1 < M.v.length; r1++) {
+    var m = M.v[r1]; if (String(m[mc['類別']]).trim() !== cat) continue;
+    var pj = String(m[mc['專案']]).trim(), fk = String(m[mc['流程鍵']] || '').trim(); rows.push({ r: r1 + 1, p: pj, fk: fk, st: String(m[mc['循環步驟名稱']]) }); if (fk) keyed[pj] = 1;
+  }
+  rows.forEach(function (x) {
+    tx.set(M.sh, x.r, mc['類別'] + 1, name); n++;
+    var k = x.fk.lastIndexOf('|'), o = x.fk.slice(0, k);
+    if (k > 0 && rn[o]) tx.set(M.sh, x.r, mc['流程鍵'] + 1, rn[o] + x.fk.slice(k));
+    /* 舊專案沒有流程鍵、只靠名稱認：補上流程鍵，不然改名後會被當成還沒排 */
+    if (!keyed[x.p]) Object.keys(rn).forEach(function (y) { var d = x.p.indexOf(y + '（') === 0 && /^\d{4}-\d{2}-\d{2}(·\d+)?/.exec(x.p.slice(y.length + 1)); if (d) tx.set(M.sh, x.r, mc['流程鍵'] + 1, rn[y] + '|' + d[0]); });
+  });
+  var ren = function (t) { return String(t).split(/([；;\n]+)/).map(function (x) { var y = x.trim(), i = y.lastIndexOf('#'); return (i < 0 ? y : y.slice(0, i).trim()) === cat ? name + (i < 0 ? '' : y.slice(i)) : x; }).join(''); };
+  var col = function (X, key, only) { if (X) for (var r = X.hr + 1; r < X.v.length; r++) { if (only && !only(X.v[r])) continue; var o = String(X.v[r][X.col[key]]), w = ren(o); if (w !== o) tx.set(X.sh, r + 1, X.col[key] + 1, w); } };
+  col(tbl9_(L9.TPL), '掛載步驟'); col(tbl9_(L9.SKILL), '掛載步驟');
+  var L = tbl9_(L9.LOG); col(L, '對象', function (v) { return String(v[L.col['類型']]) === 'SOP'; });
+  var A = tbl9_('Agent 協作', ['列別', 'ID']); col(A, '任務包ID', function (v) { return String(v[A.col['列別']]) === '標籤'; });
+  if (A) for (var r2 = A.hr + 1; r2 < A.v.length; r2++) {
+    if (String(A.v[r2][A.col['列別']]) !== '派工') continue;
+    var sn; try { sn = JSON.parse(A.v[r2][A.col['子任務快照']]); } catch (e) { continue; }
+    var hit = false; sn.forEach(function (t) { if (t.cat === cat) { t.cat = name; hit = true; } }); if (hit) tx.set(A.sh, r2 + 1, A.col['子任務快照'] + 1, JSON.stringify(sn));
+  }
+  var P = PropertiesService.getScriptProperties();
+  flRows_(T, cat, '步驟').forEach(function (x) { var s = '#' + numTxt9_(x.no), raw = P.getProperty(credKey9_(cat + s)); if (!raw) return; var o = JSON.parse(raw); o.k = name + s; tx.prop(credKey9_(cat + s), null); tx.prop(credKey9_(name + s), JSON.stringify(o)); });
+  SpreadsheetApp.flush();
+  var M2 = tbl9_('任務主表', ['專案', '子任務名稱', '循環步驟']);
+  rows.forEach(function (x) { var v = M2.v[x.r - 1]; if (String(v[mc['類別']]).trim() !== name || String(v[mc['循環步驟名稱']]) !== x.st) throw new Error('核對不符：任務主表第 ' + x.r + ' 列'); });
+  stat.renamed = n; return name;
 }
 function flRule_(put, r, u, cur, changes) {
   var trig = String(u[0]), type = String(u[1]), day = String(u[2] == null ? '' : u[2]).trim(), L = { '每週': 7, '每月': 31, '每月第N工作天': 23, '每季': 31 };
@@ -249,8 +310,7 @@ function flRule_(put, r, u, cur, changes) {
 }
 function flNew_(req, who, tx) {
   flCheck_(req.steps);
-  var T = flTable_(), C = T.col, sh = T.sh, name = String(req.name || '').replace(/\s+/g, ' ').trim();
-  if (!name || name.length > 60 || /[#|；;\n]/.test(name)) throw new Error('專案名稱不能空白，也不能有 # | ；');
+  var T = flTable_(), C = T.col, sh = T.sh, name = flName_(req.name);
   var last = T.hr, has = false, src = String(req.src || ''), any = null;
   for (var r = T.hr + 1; r < T.v.length; r++) {
     var v = T.v[r], c0 = String(v[C['類別']]).trim(); if (!c0) continue; last = r;
@@ -323,7 +383,7 @@ function testFlow() {
     return ['流程表', '任務主表', L9.TPL, L9.SKILL].map(function (n) { var g = ss.getSheetByName(n).getDataRange(), f = g.getFormulasR1C1(); return g.getDisplayValues().map(function (r, i) { return r.join('\u0001') + '\u0002' + f[i].join('\u0001'); }).join('\n').replace(/[\s\u0001\u0002]+$/, ''); });
   };
   var get = function (cat) { return flRows_(flTable_(), cat, '步驟').filter(function (x) { return !x.off; }).sort(function (a, b) { return a.no - b.no; }).map(function (x) { return flBase_(tbl9_(L9.STEPS), x); }); };
-  var run = function (o, t) { var r = flow_(o, who); if (!r.ok) throw new Error(t + '：' + r.msg); log.push('✓ ' + t + (r.stat ? '（任務 ' + r.stat.tasks + ' 筆、掛載 ' + r.stat.mounts + ' 處）' : '')); };
+  var run = function (o, t) { var r = flow_(o, who); if (!r.ok) throw new Error(t + '：' + r.msg); log.push('✓ ' + t + (r.stat ? '（任務 ' + (r.stat.renamed || r.stat.tasks) + ' 筆、掛載 ' + r.stat.mounts + ' 處）' : '')); };
   flTable_(); var s0 = dump(), same = function (t) { var s1 = dump(); s0.forEach(function (x, i) { if (x !== s1[i]) throw new Error(t + '：第 ' + (i + 1) + ' 張表和原本不一樣'); }); log.push('✓ ' + t); };
   ['貼文發布', '季活動(Q2·Q3·Q4)'].forEach(function (cat) {
     var a = get(cat), b = a.slice(); b.splice(1, 0, b.pop());
@@ -337,8 +397,15 @@ function testFlow() {
   var d = get('貼文發布'), e = d.slice(); gone.no = 5.1; e.splice(5, 0, gone);
   run({ do: 'save', cat: '貼文發布', base: d, steps: e, apply: [] }, '恢復第 6 步');
   same('停用再恢復之後，和原本逐格相同');
-  run({ do: 'new', name: '自我檢查用', src: '貼文發布', steps: get('貼文發布') }, '另存新專案');
-  if (get('自我檢查用').length !== c.length) throw new Error('另存的步驟數不對');
+  ['貼文發布', '季活動(Q2·Q3·Q4)'].forEach(function (cat) {
+    var a = get(cat); run({ do: 'rename', cat: cat, name: '改名檢查用', base: a, steps: a, apply: [] }, cat + '：改名');
+    if (get('改名檢查用').length !== a.length || get(cat).length) throw new Error('改名後步驟數不對');
+    a = get('改名檢查用'); run({ do: 'rename', cat: '改名檢查用', name: cat, base: a, steps: a, apply: [] }, cat + '：改回原名');
+  });
+  same('改名再改回來之後，和原本逐格相同');
+  var tn = '自我檢查用' + Utilities.formatDate(new Date(), 'Asia/Taipei', 'MMddHHmmss');
+  run({ do: 'new', name: tn, src: '貼文發布', steps: get('貼文發布') }, '另存新專案');
+  if (get(tn).length !== c.length) throw new Error('另存的步驟數不對');
   log.push('全部通過，可以上線'); console.log(log.join('\n')); return log.join('\n');
 }
 /* 核對碼：確認貼進 Apps Script 的內容和 GitHub 上的一字不差（只讀，不改資料） */
